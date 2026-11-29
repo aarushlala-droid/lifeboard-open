@@ -13,7 +13,7 @@ test('tokens.json mirrors tokens.css exactly for native reuse', () => {
 });
 
 test('app.css uses only token colours and faces past its header', () => {
-  const css = read('../web/app.css').replace(/\/\*[\s\S]*?\*\//g, '');
+  const css = (read('../web/app.css') + read('../web/companion.css') + read('../web/task-sphere.css')).replace(/\/\*[\s\S]*?\*\//g, '');
   assert.equal(/#[0-9a-f]{3,8}\b/i.test(css), false, 'literal hex colour in app.css');
   assert.equal(/\brgba?\(|\bhsla?\(|\boklch\(/i.test(css), false, 'literal colour function in app.css');
   for (const [, value] of css.matchAll(/font-family:\s*([^;}]+)/g)) assert.match(value.trim(), /^var\(--lb-font-/);
@@ -45,6 +45,6 @@ test('interface copy writes sentences, not middle-dot strings', () => {
 
 test('service worker shell lists every first-party view module', () => {
   const worker = read('../web/service-worker.js');
-  for (const file of ['/tokens.css', '/app.css', '/app.js', '/icons.js', '/sync.js', '/scheduling.js', '/task-groups.js', '/task-features.js', '/capture.js', '/navigation.js']) assert.ok(worker.includes(`"${file}"`), file);
+  for (const file of ['/tokens.css', '/app.css', '/companion.css', '/task-sphere.css', '/app.js', '/task-sphere.js', '/sphere-glass.js', '/icons.js', '/sync.js', '/scheduling.js', '/task-groups.js', '/task-features.js', '/capture.js', '/navigation.js']) assert.ok(worker.includes(`"${file}"`), file);
   assert.doesNotMatch(worker, /lifeboard-shell-v15"/);
 });

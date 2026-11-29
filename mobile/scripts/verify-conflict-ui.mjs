@@ -56,7 +56,7 @@ async function synced(page) { await page.getByRole('status').filter({ hasText: /
 async function todo(page) {
   await page.goto(base + '/#view=todo');
   await page.getByRole('heading', { name: 'To Do', exact: true }).waitFor();
-  await page.getByRole('tab', { name: /Anytime/ }).click();
+  await page.getByRole('combobox', { name: 'To Do scope' }).selectOption('Anytime');
 }
 async function edit(page, title, nextTitle, notes) {
   await page.getByRole('button', { name: new RegExp(title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '.*30 min') }).click();
@@ -86,7 +86,8 @@ async function review(page, local, remote, name) {
   await form.waitFor();
   assert.equal(await form.getByLabel('Keep', { exact: true }).count(), 1);
   const text = await form.innerText();
-  assert.ok(text.includes('tasks/' + taskID + '/title'), text);
+  // The conflict is named for people ("To Do “…”: Title"); the raw path is checked in durable state below.
+  assert.ok(/To Do “[^”]+”: Title/.test(text) && !text.includes('tasks/' + taskID), text);
   assert.ok(text.includes(local) && text.includes(remote), text);
   await page.screenshot({ path: output + name + '.png', fullPage: true });
   const state = await durableState(page);

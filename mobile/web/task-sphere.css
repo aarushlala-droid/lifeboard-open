@@ -1,0 +1,262 @@
+/* Hallmark · v2.0.0 · shape: app screen · genre: modern-minimal · theme: custom optical glass · redesign: full · signature: one live refractive task sphere */
+/* Hallmark · pre-emit critique: P4 H4 E4 S4 R4 V4 · weakest: R, too many outlined surfaces; flattened the selected task and unified the dock. */
+/* Hallmark · finish-review: subagent · 4 findings · clearer glass, contrast, gesture hint and compact dock clearance verified. */
+
+.sphere-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding-left: 8px;
+  font-size: var(--lb-size-footnote);
+  font-weight: var(--lb-weight-semibold);
+}
+.sphere-brand .icon { width: 16px; height: 16px; }
+.sphere-home {
+  max-width: 526px;
+  margin: auto;
+  padding: 8px max(20px, env(safe-area-inset-right)) 0 max(20px, env(safe-area-inset-left));
+}
+.sphere-heading { display: flex; align-items: end; justify-content: space-between; gap: 12px; margin-bottom: 4px; }
+.sphere-heading > div { min-width: 0; }
+.sphere-heading h1 {
+  margin: 0;
+  font-size: 2.125rem;
+  font-weight: var(--lb-weight-semibold);
+  letter-spacing: -0.034em;
+  line-height: 1.05;
+  overflow-wrap: break-word;
+  text-wrap: balance;
+}
+.sphere-heading-actions { display: flex; align-items: center; justify-content: end; flex-wrap: wrap; column-gap: 8px; }
+.sphere-agenda, .sphere-sync, .sphere-return {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  min-height: var(--lb-target);
+  padding: 0;
+  color: var(--lb-ink-2);
+  font-size: var(--lb-size-caption);
+  white-space: nowrap;
+}
+.sphere-agenda { font-size: var(--lb-size-subhead); }
+.sphere-agenda .icon { width: 14px; height: 14px; }
+.sphere-return { color: var(--lb-accent); }
+.sphere-sync[data-tone="attention"] { color: var(--lb-signal); }
+#screen[data-view="today"] + .sync-footer { margin: 0; height: 1px; overflow: clip; clip-path: inset(50%); }
+.sphere-week {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  align-items: center;
+  margin: 0 -8px;
+}
+.sphere-dates { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; }
+.sphere-date {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 4px;
+  min-height: 47px;
+  border: 1px solid transparent;
+  border-radius: 13px;
+  color: var(--lb-ink-2);
+  font-size: var(--lb-size-caption);
+  line-height: 1;
+}
+.sphere-date strong { color: var(--lb-ink); font-size: var(--lb-size-callout); font-variant-numeric: tabular-nums; }
+.sphere-date[aria-pressed="true"] {
+  background: var(--lb-bar);
+}
+.sphere-date[aria-pressed="true"] strong { color: var(--lb-accent); }
+.sphere-arrow {
+  display: grid;
+  place-items: center;
+  width: var(--lb-target);
+  height: var(--lb-target);
+  border-radius: 50%;
+  color: var(--lb-ink);
+}
+.sphere-arrow .icon { width: 17px; height: 17px; }
+.sphere-arrow[aria-disabled="true"] { color: var(--lb-ink-2); opacity: 0.5; cursor: not-allowed; }
+.sphere-stage {
+  --orbit-unit: min(1cqw, 5.1px);
+  position: relative;
+  isolation: isolate;
+  container-type: inline-size;
+  min-height: clamp(240px, calc(100dvh - 405px), 344px);
+  touch-action: pan-y;
+  user-select: none;
+  cursor: grab;
+}
+.sphere-stage[data-dragging] { cursor: grabbing; }
+.sphere-stage::before {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse at 50% 47%, var(--lb-accent-fill), transparent 66%);
+  pointer-events: none;
+  content: "";
+}
+.sphere-ring {
+  position: absolute;
+  top: 44%;
+  left: 50%;
+  width: min(95%, 476px);
+  height: min(38cqw, 169px);
+  border: 1px solid var(--lb-sphere-orbit);
+  border-radius: 50%;
+  transform: translate(-50%, -50%) rotate(-18deg);
+  mask-image: linear-gradient(90deg, transparent, var(--lb-ink) 13%, var(--lb-ink) 89%, transparent);
+  pointer-events: none;
+}
+.sphere-object {
+  position: absolute;
+  top: 43%;
+  left: 50%;
+  width: min(68%, 286px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  transform: translate(-50%, -50%) scale(var(--orbit-press, 1));
+  filter: drop-shadow(0 15px 18px var(--lb-sphere-shadow));
+  pointer-events: none;
+}
+.sphere-fallback, .sphere-glass { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 50%; }
+.sphere-fallback {
+  background:
+    radial-gradient(ellipse at 36% 24%, var(--lb-glass-light), transparent 28%),
+    radial-gradient(ellipse at 77% 78%, var(--lb-glass-light), transparent 17%),
+    conic-gradient(from 22deg, var(--lb-glass-base), var(--lb-glass-ink), var(--lb-glass-base), var(--lb-glass-light), var(--lb-glass-base));
+  outline: 1px solid var(--lb-sphere-orbit);
+  outline-offset: -2px;
+  opacity: 0.92;
+  transform: rotate(calc(var(--orbit-turn, 0deg) + var(--orbit-tilt, 0deg)));
+}
+.sphere-object:has(.sphere-glass[data-glass-ready]) .sphere-fallback { visibility: hidden; }
+.sphere-markers { position: absolute; inset: 0; pointer-events: none; }
+.sphere-marker {
+  position: absolute;
+  top: 44%;
+  left: 50%;
+  display: grid;
+  place-items: center;
+  width: var(--lb-target);
+  height: var(--lb-target);
+  border-radius: 50%;
+  opacity: var(--orbit-opacity);
+  transform: translate(-50%, -50%) translate3d(calc(var(--orbit-x) * var(--orbit-unit)), calc(var(--orbit-y) * var(--orbit-unit)), 0);
+  pointer-events: auto;
+}
+.sphere-marker:disabled { pointer-events: none; }
+.sphere-marker::after {
+  width: 13px;
+  height: 13px;
+  border: 1px solid var(--lb-accent);
+  border-radius: 50%;
+  background: var(--lb-surface);
+  content: "";
+  transition: transform var(--lb-dur-micro) var(--lb-ease-out);
+}
+.sphere-marker[aria-pressed="true"]::after {
+  background: var(--lb-accent);
+  box-shadow: 0 0 0 4px var(--lb-bar);
+  transform: scale(1.24);
+}
+.sphere-marker:active::after { transform: scale(0.85); }
+.sphere-controls {
+  position: absolute;
+  z-index: 12;
+  bottom: 4px;
+  left: 50%;
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  align-items: center;
+  gap: 8px;
+  width: min(100%, 205px);
+  transform: translateX(-50%);
+}
+.sphere-controls .sphere-arrow {
+  background: transparent;
+}
+.sphere-counter { display: grid; justify-items: center; gap: 2px; color: var(--lb-ink-2); text-align: center; line-height: 1.12; }
+.sphere-counter strong { color: var(--lb-ink); font-size: var(--lb-size-subhead); font-variant-numeric: tabular-nums; font-weight: var(--lb-weight-semibold); }
+.sphere-counter small { font-size: var(--lb-size-caption); white-space: nowrap; }
+.sphere-swipe-hint { display: none; }
+.sphere-card {
+  min-width: 0;
+  margin-top: 20px;
+}
+.sphere-card[data-stepped] .sphere-card-content { animation: sphere-task-step 160ms var(--lb-ease-out); }
+@keyframes sphere-task-step {
+  from { opacity: 0.7; transform: translateY(4px); }
+}
+.sphere-card h2 { margin: 0; font-size: var(--lb-size-title-3); font-weight: var(--lb-weight-semibold); line-height: 1.18; letter-spacing: -0.02em; overflow-wrap: break-word; min-width: 0; }
+.sphere-card h2 button { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: var(--lb-target); overflow-wrap: anywhere; }
+.sphere-card h2 button > span { text-wrap: balance; }
+.sphere-card h2 .icon { width: 17px; height: 17px; opacity: 0.62; }
+.sphere-card .task-meta { color: var(--lb-ink-2); gap: 4px 8px; margin: 4px 0 0; }
+.sphere-card .task-meta .icon { display: none; }
+.sphere-context { font-weight: var(--lb-weight-semibold); }
+.sphere-task-controls { display: grid; grid-template-columns: minmax(72px, 1fr) auto; align-items: center; gap: 12px; margin-top: 12px; }
+.sphere-progress .task-progress { max-width: none; margin: 0; color: var(--lb-ink-2); }
+.sphere-progress .range { height: var(--lb-target); }
+.sphere-actions { display: flex; flex-wrap: wrap; justify-content: end; gap: 8px; }
+.sphere-actions button, .sphere-empty button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 68px;
+  min-height: var(--lb-target);
+  padding: 4px 8px;
+  border-radius: var(--lb-radius-pill);
+  color: var(--lb-ink);
+  font-size: var(--lb-size-subhead);
+  font-weight: var(--lb-weight-semibold);
+  white-space: nowrap;
+}
+.sphere-actions button:last-child {
+  min-width: 80px;
+  background: var(--lb-accent-fill);
+  color: var(--lb-accent);
+}
+.sphere-actions .icon { width: 16px; height: 16px; }
+.sphere-empty p { margin: 8px 0 12px; color: var(--lb-ink-2); }
+.sphere-empty button { background: var(--lb-accent-fill); color: var(--lb-accent); }
+.sphere-home :focus-visible { outline: 2px solid var(--lb-accent); outline-offset: 2px; }
+.sphere-stage:focus-visible { border-radius: 17px; outline-offset: 3px; }
+.sphere-arrow:active, .sphere-date:active, .sphere-actions button:active { transform: scale(0.96); }
+.tabbar[hidden] { display: none; }
+
+@media (hover: hover) and (pointer: fine) {
+  .sphere-week :is(.sphere-arrow, .sphere-date):hover,
+  .sphere-controls .sphere-arrow:not([aria-disabled="true"]):hover,
+  .sphere-actions button:first-child:hover { background: var(--lb-accent-fill); }
+  .sphere-marker:hover::after { transform: scale(1.16); }
+  .sphere-marker[aria-pressed="true"]:hover::after { transform: scale(1.24); }
+}
+@media (pointer: coarse) {
+  .sphere-drag-hint { display: none; }
+  .sphere-swipe-hint { display: inline; }
+}
+@media (max-width: 360px) {
+  .sphere-home { padding-inline: 12px; }
+  .sphere-heading h1 { font-size: 2rem; }
+  .sphere-heading-actions { max-width: 112px; }
+  .sphere-week { margin-inline: -4px; grid-template-columns: 36px minmax(0, 1fr) 36px; }
+  .sphere-week .sphere-arrow { width: 36px; }
+  .sphere-stage { min-height: 240px; }
+}
+@media (max-width: 550px) and (max-height: 760px) {
+  .sphere-stage { min-height: clamp(204px, calc(100dvh - 438px), 316px); }
+  .sphere-object { top: 41%; width: min(58%, 242px); }
+  .sphere-card { margin-top: 12px; }
+}
+@media (min-width: 1000px) {
+  #screen[data-view="today"] { max-width: 870px; }
+  .sphere-home { max-width: none; }
+  .sphere-layout { display: grid; grid-template-columns: minmax(0, 1.27fr) minmax(0, 1fr); align-items: center; gap: 24px; }
+  .sphere-card { margin: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sphere-home *, .sphere-home *::after { animation: none; transition: none; }
+  .sphere-arrow:active, .sphere-date:active, .sphere-actions button:active { transform: none; }
+}

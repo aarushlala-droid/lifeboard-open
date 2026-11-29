@@ -8,6 +8,8 @@ import { taskSegment, calendarSegments, busyIntervals, intervalLanes } from "/sc
 import { groupTasks } from "/task-groups.js";
 import { readRoute, routeHash, moreActive } from "/navigation.js";
 import { icon } from "/icons.js";
+import { connectSphereDrag, orbitPosition, shiftPlannerDay as shiftDay, sphereIndex, sphereTasks, sphereWeek } from "/task-sphere.js";
+import { mountGlass } from "/sphere-glass.js";
 
 const HOUR = 60; // px per hour in the day timeline; mirrors --lb-hour (one minute per pixel)
 const sync = new LifeBoardSync();
@@ -24,6 +26,11 @@ const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 let route = readRoute(location.hash);
 let view = route.view;
 let calendarDay = fromDayString(route.day) || today();
+let sphereDay = view === "today" ? fromDayString(route.day) : null;
+let sphereTaskID = null;
+let sphereSelection = 0;
+let visibleSphereTasks = [];
+let sphereScene = null;
 let calendarMode = "day";
 let pendingCalendarScroll = view === "calendar";
 let contextKind = route.kind, contextID = route.id;
@@ -31,6 +38,7 @@ let editingTaskID = null;
 let sheetReturnFocus = null;
 let sheetBaseline = null;
 let filter = "Today";
+let todoProgressID = null;
 let captureText = safeRead("lifeboard.capture.draft") || "";
 let previews = [];
 let captureNotice = "";
@@ -38,6 +46,7 @@ let captureTimer;
 let searchText = "";
 let toastTimer;
 let undoOperation = null;
+let undoSphereTaskID = null;
 let focusMinutes = 25;
 let focusCustom = false;
 let focusTaskID = "";
@@ -48,7 +57,6 @@ const recentlyDone = new Map(); // id -> timer; completed rows stay in place bri
 const esc = value => String(value ?? "").replace(/[&<>"']/g, character => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character]);
 const todayKey = () => dayString(today());
 const asDate = day => new Date(day.year, day.month - 1, day.day, 12);
-const shiftDay = (day, count) => { const date = asDate(day); date.setDate(date.getDate() + count); return { year: date.getFullYear(), month: date.getMonth() + 1, day: date.getDate() }; };
 const dateLabel = day => day ? asDate(day).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }) : "Anytime";
 const longDate = day => asDate(day).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });
 const timeLabel = minutes => `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
@@ -87,47 +95,58 @@ function section(title, body, { count = "", tone = "", note = "", className = ""
 function empty(title, detail, action = "") { return `<div class="empty"><strong>${esc(title)}</strong><p>${esc(detail)}</p>${action}</div>`; }
 const meta = (iconName, text, className = "") => `<span class="meta ${className}">${iconName ? icon(iconName) : ""}<span>${esc(text)}</span></span>`;
 
-function taskMeta(task) {
+function taskMeta(task, { showPlanned = false, showContext = true, showEstimate = true, condensed = false } = {}) {
   const parts = [];
   const key = todayKey();
   if (task.scheduledDay && task.scheduledStartMinutes != null) {
     const end = task.scheduledStartMinutes + (task.scheduledDurationMinutes || task.estimatedMinutes || 30);
-    parts.push(meta("clock", `${dayString(task.scheduledDay) === key ? "" : `${relativeDay(task.scheduledDay)} `}${timeLabel(task.scheduledStartMinutes)}–${timeLabel(end % 1440)}`, dayString(task.scheduledDay) < key && taskActive(task) ? "overdue" : ""));
-  } else if (task.scheduledDay && !(view === "today" && dayString(task.scheduledDay) === key)) {
-    parts.push(meta("calendar", `Planned ${inlineDay(task.scheduledDay)}`, dayString(task.scheduledDay) < key && taskActive(task) ? "overdue" : ""));
+    const when = showPlanned ? inlineDay(task.scheduledDay) : relativeDay(task.scheduledDay);
+    parts.push(meta(condensed ? "" : "clock", `${showPlanned ? "Planned " : ""}${dayString(task.scheduledDay) === key ? "" : `${when} `}${timeLabel(task.scheduledStartMinutes)}–${timeLabel(end % 1440)}`, dayString(task.scheduledDay) < key && taskActive(task) ? "overdue" : ""));
+  } else if (task.scheduledDay && (showPlanned || !(view === "today" && dayString(task.scheduledDay) === key))) {
+    parts.push(meta(condensed ? "" : "calendar", `Planned ${inlineDay(task.scheduledDay)}`, !condensed && dayString(task.scheduledDay) < key && taskActive(task) ? "overdue" : ""));
   }
   if (task.dueDay) {
     const overdue = dayString(task.dueDay) < key && taskActive(task);
-    parts.push(meta("due", overdue ? `Was due ${dateLabel(task.dueDay)}` : `Due ${inlineDay(task.dueDay)}`, overdue ? "overdue" : ""));
+    parts.push(meta(condensed ? "" : "due", overdue ? `Was due ${dateLabel(task.dueDay)}` : `Due ${inlineDay(task.dueDay)}`, overdue ? "overdue" : ""));
   }
   const context = subjectName(task.subjectID) || projectName(task.projectID);
-  if (context) parts.push(meta("", context));
-  if (task.estimatedMinutes) parts.push(meta("", `${task.estimatedMinutes} min`));
-  if (task.subtasks?.length) parts.push(meta("checklist", `${task.subtasks.filter(item => item.isCompleted).length} of ${task.subtasks.length} steps`));
-  if (task.recurrence?.frequency) parts.push(meta("repeat", task.recurrence.frequency[0].toUpperCase() + task.recurrence.frequency.slice(1)));
+  if (condensed && task.subtasks?.length) {
+    parts.push(meta("", `${task.subtasks.filter(item => item.isCompleted).length} of ${task.subtasks.length} steps`));
+  }
+  if (showContext && context && (!condensed || parts.length < 2)) parts.push(meta("", context));
+  if (showEstimate && task.estimatedMinutes && (!condensed || (!task.scheduledDay && !task.dueDay))) parts.push(meta("", `${task.estimatedMinutes} min`));
+  if (!condensed && task.subtasks?.length) parts.push(meta("checklist", `${task.subtasks.filter(item => item.isCompleted).length} of ${task.subtasks.length} steps`));
+  if (!condensed && task.recurrence?.frequency) parts.push(meta("repeat", task.recurrence.frequency[0].toUpperCase() + task.recurrence.frequency.slice(1)));
   return parts.join("");
 }
-// The progress slider sits on every open To Do, as in LifeBoard on the Mac:
-// it saves when released, and 100% completes the To Do.
-function progressSlider(task) {
+// The slider saves when released, and 100% completes the To Do.
+function progressSlider(task, { showZero = false } = {}) {
   const percent = Math.round(task.completionPercent ?? 0);
-  return `<label class="task-progress"><input class="range" type="range" min="0" max="100" step="5" value="${percent}" style="--p:${percent}%" data-progress-id="${esc(task.id)}" aria-label="Progress for ${esc(task.title)}"><output>${percent}%</output></label>`;
+  return `<label class="task-progress"><input class="range" type="range" min="0" max="100" step="5" value="${percent}" style="--p:${percent}%" data-progress-id="${esc(task.id)}" aria-label="Progress for ${esc(task.title)}"><output>${percent || showZero ? `${percent}%` : ""}</output></label>`;
 }
-function taskRow(task) {
+function taskRow(task, { condensed = false } = {}) {
   const done = Boolean(task.__done) || task.isCompleted;
-  const metaHTML = taskMeta(task);
-  return `<div class="task-row ${done ? "is-done" : ""}">
+  const metaHTML = taskMeta(task, { condensed });
+  const progressOpen = condensed && sameID(todoProgressID, task.id);
+  const percent = Math.round(task.completionPercent ?? 0);
+  const priority = !done && ["high", "medium"].includes(task.priority) ? task.priority : "";
+  const priorityMark = priority ? condensed
+    ? `<span class="todo-priority" aria-label="${priority === "high" ? "High" : "Medium"} priority">${icon("flag")}</span>`
+    : `<span class="prio" aria-label="${priority === "high" ? "High" : "Medium"} priority">${priority === "high" ? "!!" : "!"}</span>` : "";
+  return `<div class="task-row ${condensed ? "todo-entry" : ""} ${done ? "is-done" : ""}">
     <button class="task-check ${done ? "checked" : ""}" type="button" data-action="toggle" data-id="${esc(task.id)}" aria-label="${done ? "Mark incomplete" : "Complete"} ${esc(task.title)}">${icon("check")}</button>
     <div class="task-body">
-      <button class="task-main" type="button" data-action="edit" data-id="${esc(task.id)}"><div class="task-title">${task.priority === "high" && !done ? '<span class="prio" aria-label="High priority">!!</span>' : task.priority === "medium" && !done ? '<span class="prio" aria-label="Medium priority">!</span>' : ""}${esc(task.title)}</div>${metaHTML ? `<div class="task-meta">${metaHTML}</div>` : ""}</button>
-      ${done ? "" : progressSlider(task)}
+      <button class="task-main" type="button" data-action="edit" data-id="${esc(task.id)}"><div class="task-title">${condensed ? "" : priorityMark}${esc(task.title)}</div>${metaHTML || (condensed && priorityMark) ? `<div class="task-meta">${condensed ? priorityMark : ""}${metaHTML}</div>` : ""}</button>
+      ${done ? "" : condensed ? `<div class="todo-progress-panel" ${progressOpen ? "" : "hidden"}>${progressSlider(task, { showZero: true })}</div>` : progressSlider(task)}
     </div>
-    <button class="row-more" type="button" data-action="task-menu" data-id="${esc(task.id)}" aria-label="More options for ${esc(task.title)}">${icon("ellipsis")}</button>
+    <div class="${condensed ? "todo-row-actions" : ""}">
+      <button class="row-more" type="button" data-action="task-menu" data-id="${esc(task.id)}" aria-label="More options for ${esc(task.title)}">${icon("ellipsis")}</button>
+      ${condensed && !done ? `<button class="todo-progress-toggle" type="button" data-action="todo-progress" data-id="${esc(task.id)}" aria-expanded="${progressOpen}" aria-label="Progress for ${esc(task.title)}, ${percent}%">${percent > 0 ? `${percent}%` : icon("revision")}</button>` : ""}
+    </div>
   </div>`;
 }
-const addRow = (label = "New To Do") => `<button class="add-row" type="button" data-action="manual-add"><span class="add-dot">${icon("plus")}</span><span>${esc(label)}</span></button>`;
-const taskList = (tasks, emptyTitle = "Nothing here", emptyDetail = "Add a To Do whenever something is on your mind.") =>
-  tasks.length ? `<div class="group">${tasks.map(taskRow).join("")}</div>` : empty(emptyTitle, emptyDetail);
+const taskList = (tasks, emptyTitle = "Nothing here", emptyDetail = "Add a To Do whenever something is on your mind.", condensed = false) =>
+  tasks.length ? `<div class="group">${tasks.map(task => taskRow(task, { condensed })).join("")}</div>` : empty(emptyTitle, emptyDetail);
 const priorityRank = task => ({ high: 3, medium: 2, low: 1, none: 0 })[task.priority] || 0;
 const byPlan = (a, b) => (a.scheduledStartMinutes ?? 9999) - (b.scheduledStartMinutes ?? 9999) || priorityRank(b) - priorityRank(a) || dateParts(a.dueDay || a.scheduledDay).localeCompare(dateParts(b.dueDay || b.scheduledDay)) || (a.sortOrder || 0) - (b.sortOrder || 0);
 
@@ -146,13 +165,6 @@ function scheduleFor(day) {
     ...sync.data.externalEvents.map(event => { const span = calendarSegments(event, day); return span ? { kind: "external", id: event.id, title: event.title, start: span.start, end: span.end, allDay: event.isAllDay || (span.start === 0 && span.end === 1440), detail: event.calendarTitle || "Connected calendar" } : null; }),
   ].filter(Boolean).sort((a, b) => Number(Boolean(b.allDay)) - Number(Boolean(a.allDay)) || a.start - b.start || a.end - b.end);
 }
-function nowAndNext() {
-  const minute = nowMinute();
-  const items = scheduleFor(today()).filter(item => !item.allDay && item.end > minute);
-  const current = items.find(item => item.start <= minute);
-  return current ? { item: current, running: true } : items[0] ? { item: items[0], running: false } : null;
-}
-
 function agendaRows(day, { markNow = false } = {}) {
   const minute = nowMinute();
   return scheduleFor(day).map(item => {
@@ -167,39 +179,146 @@ function agendaRows(day, { markNow = false } = {}) {
   });
 }
 
-/* Today: the hub. Every open To Do is here, today's work first. */
+/* Today */
 function todayView() {
-  const key = todayKey();
-  const groups = groupTasks(viewTasks(), key, dayString(tomorrow()));
-  const { carryOver, overdue } = groups;
-  const todayList = groups.todayWorkload.filter(task => !carryOver.includes(task) && !overdue.includes(task)).sort(byPlan);
-  const anytime = groups.filters.Anytime.sort((a, b) => priorityRank(b) - priorityRank(a) || (a.sortOrder || 0) - (b.sortOrder || 0));
-  const later = [...groups.filters.Tomorrow, ...groups.filters.Upcoming].sort((a, b) => dateParts(a.scheduledDay || a.dueDay).localeCompare(dateParts(b.scheduledDay || b.dueDay)) || byPlan(a, b));
-  const next = nowAndNext();
-  const nowCard = next
-    ? `<button class="now-card" type="button" data-action="${next.item.taskID ? "edit" : "calendar"}" ${next.item.taskID ? `data-id="${esc(next.item.taskID)}"` : ""}>
-        <span class="now-head"><span class="now-label">${next.running ? "Now" : next.item.start - nowMinute() <= 90 ? `In ${plural(next.item.start - nowMinute(), "minute")}` : "Next"}</span><span class="now-title">${esc(next.item.title)}</span></span>
-        <span class="now-time">${next.running ? `Until ${timeLabel(next.item.end % 1440)}` : `${timeLabel(next.item.start)}–${timeLabel(next.item.end % 1440)}`}${next.item.kind === "external" ? `, ${esc(next.item.detail)}` : ""}</span>
-      </button>`
-    : `<div class="now-card is-clear"><span class="now-head"><span class="now-label">Next</span><span class="now-title">Nothing else scheduled today</span></span><span class="now-time">Your To Dos are still here when you want them.</span></div>`;
-  const agenda = agendaRows(today(), { markNow: true });
-  const upcoming = sync.data.yearMarkers.filter(item => dayString(item.startDay) >= key).sort((a, b) => dayString(a.startDay).localeCompare(dayString(b.startDay))).slice(0, 3);
-  const conflictBanner = sync.conflicts.length ? `<button class="banner" type="button" data-action="view" data-value="sync-centre">${icon("sync")}<span><strong>Review sync conflicts</strong>${plural(sync.conflicts.length, "change")} on two devices need a choice.</span></button>`
-    : statusTone(sync.status) === "attention" ? `<button class="banner" type="button" data-action="view" data-value="settings">${icon("sync")}<span><strong>Sync needs attention</strong>${esc(statusText(sync.status))}</span></button>` : "";
-  const todayGroup = `<div class="group">${todayList.map(taskRow).join("")}${addRow()}</div>`;
-  return `${pageHead("Today", longDate(today()))}
-    <div class="today-now">${conflictBanner}${nowCard}</div>
-    <div class="today-primary">
-      ${overdue.length ? section("Overdue", taskList(overdue.sort(byPlan)), { count: overdue.length, tone: "signal" }) : ""}
-      ${carryOver.length ? section("Carry over", taskList(carryOver.sort(byPlan)), { count: carryOver.length }) : ""}
-      ${section("To do today", todayGroup, { count: todayList.length || "" })}
-      ${anytime.length ? section("Anytime", taskList(anytime), { count: anytime.length }) : ""}
-      ${later.length ? section("Upcoming", taskList(later), { count: later.length }) : ""}
+  const day = sphereDay || today();
+  const date = dayString(day);
+  const dateText = asDate(day).toLocaleDateString("en-GB", { day: "numeric", month: "long" });
+  const isToday = date === todayKey();
+  const week = sphereWeek(day, sync.data.settings?.weekStartsMonday !== false);
+  const dates = week.map(item => {
+    const key = dayString(item);
+    return `<button type="button" class="sphere-date" data-action="sphere-day" data-value="${key}" aria-pressed="${key === date}" aria-label="${esc(longDate(item))}${key === todayKey() ? ", today" : ""}">
+      <span>${esc(asDate(item).toLocaleDateString("en-GB", { weekday: "short" }))}</span><strong>${item.day}</strong></button>`;
+  }).join("");
+  visibleSphereTasks = sphereTasks(sync.data.tasks, day, today());
+  sphereSelection = sphereIndex(visibleSphereTasks, sphereTaskID, sphereSelection);
+  sphereTaskID = visibleSphereTasks[sphereSelection]?.id ?? null;
+  return `<div class="sphere-home">
+    <header class="sphere-heading">
+      <div>
+        <h1 id="page-title">${isToday ? "Today" : esc(daysFromToday(day) === 1 ? "Tomorrow" : asDate(day).toLocaleDateString("en-GB", { weekday: "long" }))}</h1>
+        <button class="sphere-agenda" type="button" data-action="search-calendar" data-value="${date}" aria-label="Day schedule, ${esc(dateText)}">${icon("calendar")}${esc(dateText)}</button>
+      </div>
+      <div class="sphere-heading-actions">
+        <button class="sphere-sync" type="button" data-action="view" data-value="sync-centre"><span data-sphere-sync></span></button>
+        ${isToday ? "" : `<button class="sphere-return" type="button" data-action="sphere-day" data-value="${todayKey()}">Back to today</button>`}
+      </div>
+    </header>
+    <div class="sphere-week" aria-label="Choose a day" role="group">
+      <button class="sphere-arrow" type="button" data-action="sphere-week" data-value="-1" aria-label="Previous week">${icon("back")}</button>
+      <div class="sphere-dates">${dates}</div>
+      <button class="sphere-arrow" type="button" data-action="sphere-week" data-value="1" aria-label="Next week">${icon("forward")}</button>
     </div>
-    <div class="today-secondary">
-      ${section("Schedule", agenda.length ? `<div class="group">${agenda.join("")}</div>` : empty("No time blocks today", "To Dos can stay unscheduled until you choose a time."), { count: agenda.length || "" })}
-      ${upcoming.length ? section("Coming up", `<div class="group">${upcoming.map(dateRow).join("")}</div>`) : ""}
-    </div>`;
+    <div class="sphere-layout">
+      <section class="sphere-stage" aria-label="Task Sphere" data-single="${visibleSphereTasks.length < 2}" tabindex="0">
+        <div class="sphere-ring" aria-hidden="true"></div>
+        <div class="sphere-object" aria-hidden="true"><div class="sphere-fallback"></div><canvas class="sphere-glass" aria-hidden="true"></canvas></div>
+        <div class="sphere-markers" data-sphere-markers></div>
+        <div class="sphere-controls">
+          <button class="sphere-arrow" type="button" data-action="sphere-step" data-value="-1" aria-label="Previous task">${icon("back")}</button>
+          <div class="sphere-counter" aria-live="polite" aria-atomic="true" data-sphere-counter></div>
+          <button class="sphere-arrow" type="button" data-action="sphere-step" data-value="1" aria-label="Next task">${icon("forward")}</button>
+        </div>
+      </section>
+      <div class="sphere-card" data-sphere-card></div>
+    </div>
+  </div>`;
+}
+
+function sphereCard(task) {
+  if (!task) return `<div class="sphere-empty"><h2>No open To Dos</h2><p>This day is clear.</p><button type="button" data-action="manual-add">${icon("plus")} Add a To Do</button></div>`;
+  const context = subjectName(task.subjectID) || projectName(task.projectID);
+  const id = esc(task.id);
+  return `<div class="sphere-card-content">
+    <h2><button type="button" data-action="edit" data-id="${id}"><span>${esc(task.title)}</span>${icon("disclosure")}</button></h2>
+    <div class="task-meta">${context ? meta("", context, "sphere-context") : ""}${taskMeta(task, { showPlanned: true, showContext: false, showEstimate: task.scheduledStartMinutes == null })}</div>
+    <div class="sphere-task-controls">
+      <div class="sphere-progress">${progressSlider(task, { showZero: true })}</div>
+      <div class="sphere-actions">
+        <button type="button" data-action="sphere-move" data-id="${id}">${icon("move")} Move</button>
+        <button type="button" data-action="toggle" data-id="${id}" aria-label="Mark ${esc(task.title)} done">${icon("check")}<span>Done</span></button>
+      </div>
+    </div>
+  </div>`;
+}
+
+function paintSphere(stage, position, pitch, pressure) {
+  const track = stage.querySelector("[data-sphere-markers]");
+  const anchor = Math.round(position);
+  const first = Math.max(0, anchor - 3);
+  const last = Math.min(visibleSphereTasks.length, anchor + 4);
+  const existing = new Map(Array.from(track.children, marker => [marker.dataset.id, marker]));
+  for (let index = first; index < last; index++) {
+    const task = visibleSphereTasks[index];
+    let marker = existing.get(task.id);
+    if (!marker) {
+      marker = document.createElement("button");
+      marker.type = "button";
+      marker.className = "sphere-marker";
+      marker.dataset.action = "sphere-pick";
+      marker.dataset.id = task.id;
+      marker.dataset.index = index;
+      marker.setAttribute("aria-label", task.title);
+      track.insertBefore(marker, [...track.children].find(other => Number(other.dataset.index) > index) || null);
+    }
+    existing.delete(task.id);
+    const pose = orbitPosition(index - position);
+    marker.style.setProperty("--orbit-x", pose.x.toFixed(2));
+    marker.style.setProperty("--orbit-y", pose.y.toFixed(2));
+    marker.style.setProperty("--orbit-opacity", pose.opacity.toFixed(2));
+    marker.style.zIndex = String(Math.round(pose.depth * 10));
+    const selected = String(index === sphereSelection);
+    if (marker.getAttribute("aria-pressed") !== selected) marker.setAttribute("aria-pressed", selected);
+    marker.disabled = Math.abs(index - position) > 2.38;
+  }
+  for (const marker of existing.values()) marker.remove();
+  stage.style.setProperty("--orbit-turn", `${position * -37}deg`);
+  stage.style.setProperty("--orbit-tilt", `${pitch * 16}deg`);
+  stage.style.setProperty("--orbit-press", (1 + pressure * 0.035).toFixed(3));
+}
+
+function updateSphereSelection(stage, animated = false) {
+  const task = visibleSphereTasks[sphereSelection];
+  const count = visibleSphereTasks.length;
+  const counter = stage.querySelector("[data-sphere-counter]");
+  counter.innerHTML = task
+    ? `<strong>${sphereSelection + 1} <span>of</span> ${count}</strong><small>${count > 1 ? '<span class="sphere-drag-hint">Drag to browse</span><span class="sphere-swipe-hint">Swipe for tasks</span>' : "To Do"}</small><span class="visually-hidden">${esc(task.title)}</span>`
+    : '<small>No tasks for this day</small>';
+  const [previous, next] = stage.querySelectorAll("[data-action='sphere-step']");
+  previous.setAttribute("aria-disabled", String(sphereSelection === 0));
+  next.setAttribute("aria-disabled", String(sphereSelection >= count - 1));
+  const card = screen.querySelector("[data-sphere-card]");
+  card.toggleAttribute("data-stepped", animated);
+  card.innerHTML = sphereCard(task);
+}
+
+function selectSphereTask(index, momentum = 0) {
+  const stage = screen.querySelector(".sphere-stage");
+  if (!stage) return;
+  const previous = sphereSelection;
+  sphereSelection = sphereIndex(visibleSphereTasks, null, index);
+  sphereTaskID = visibleSphereTasks[sphereSelection]?.id ?? null;
+  if (sphereSelection !== previous) updateSphereSelection(stage, true);
+  sphereScene?.motion.go(sphereSelection, momentum);
+}
+
+function disposeSphereScene() {
+  sphereScene?.motion.dispose();
+  sphereScene?.glass?.dispose();
+  sphereScene = null;
+}
+
+function selectSphereDay(day, push = true) {
+  if (!day) return;
+  const selected = dayString(day);
+  if (selected === dayString(sphereDay || today())) return;
+  sphereDay = selected === todayKey() ? null : day;
+  sphereTaskID = null;
+  sphereSelection = 0;
+  const hash = routeHash({ view: "today", day: dateParts(sphereDay) });
+  if (push && location.hash !== hash) history.pushState(null, "", hash);
+  render();
 }
 function dateRow(item) {
   const days = daysFromToday(item.startDay);
@@ -215,9 +334,12 @@ function todoView() {
   const selected = [...(groups[filter] || groups.Today)].sort((a, b) => priorityRank(b) - priorityRank(a) || byPlan(a, b));
   const open = sync.data.tasks.filter(taskActive).length;
   const emptyCopy = { Today: ["Nothing for today", "Plan something from Upcoming or Anytime."], Tomorrow: ["Nothing for tomorrow", "Tomorrow is clear so far."], Upcoming: ["Nothing upcoming", "Dated work will collect here."], Anytime: ["No undated To Dos", "Everything has a date or a plan."], Overdue: ["Nothing overdue", "Every deadline is on track."], "Carry over": ["No missed plans", "Nothing slipped from an earlier day."] }[filter] || ["Nothing here", ""];
-  return `${pageHead("To Do", plural(open, "open To Do", "open To Dos"))}
-    <div class="chips" role="tablist" aria-label="To Do filters">${order.map(name => `<button type="button" class="chip ${["Overdue", "Carry over"].includes(name) && groups[name].length ? "signal" : ""}" role="tab" id="filter-${name.replace(/\s/g, "-")}" aria-controls="todo-panel" aria-selected="${name === filter}" data-action="filter" data-value="${name}">${name}${groups[name].length ? ` <span class="chip-count">${groups[name].length}</span>` : ""}</button>`).join("")}</div>
-    <div id="todo-panel" role="tabpanel" aria-labelledby="filter-${filter.replace(/\s/g, "-")}">${taskList(selected, ...emptyCopy)}</div>`;
+  return `${pageHead("To Do")}
+    <div class="todo-toolbar">
+      <label class="todo-scope"><select id="todo-filter" aria-label="To Do scope" aria-controls="todo-panel">${order.map(name => `<option value="${name}" ${name === filter ? "selected" : ""}>${name}${groups[name].length ? ` (${groups[name].length})` : ""}</option>`).join("")}</select>${icon("disclosure")}</label>
+      <span>${open} open</span>
+    </div>
+    <section id="todo-panel" aria-label="${esc(filter)} To Dos">${taskList(selected, ...emptyCopy, true)}</section>`;
 }
 
 /* Capture */
@@ -294,14 +416,14 @@ function timeline(day) {
       <div class="timeline-grid" data-slot-day="${dayString(day)}" title="Tap an empty time to add a To Do there">${blocks}${isToday ? `<div class="now-line" id="now-line" style="top:${minute * HOUR / 60}px"></div>` : ""}</div>
     </div>`;
 }
-function calendarDayView(day) {
+function calendarDayView(day, weekStrip) {
   const { untimed, markers, milestones } = dayMarkers(day);
   const allDay = scheduleFor(day).filter(item => item.allDay);
   const strip = [];
   if (allDay.length) strip.push(`<div class="strip-group"><span class="strip-label">All day</span>${allDay.map(item => `<span class="pill">${icon("calendar")}${esc(item.title)}</span>`).join("")}</div>`);
   if (markers.length || milestones.length) strip.push(`<div class="strip-group"><span class="strip-label">Dates</span>${markers.map(item => `<button class="pill" type="button" data-action="edit-date" data-id="${esc(item.id)}">${icon("dates")}${esc(item.title)}</button>`).join("")}${milestones.map(item => `<span class="pill">${icon("flag")}${esc(item.title)}</span>`).join("")}</div>`);
   if (untimed.length) strip.push(`<div class="strip-group"><span class="strip-label">Planned, no time</span>${untimed.map(task => `<button class="pill task" type="button" data-action="edit" data-id="${esc(task.id)}">${icon("todo")}${esc(task.title)}</button>`).join("")}</div>`);
-  return `${strip.join("")}${timeline(day)}`;
+  return `<div id="calendar-day-items" tabindex="-1">${weekStrip}${strip.join("")}</div>${timeline(day)}`;
 }
 function calendarWeekView(start) {
   return Array.from({ length: 7 }, (_, offset) => {
@@ -328,12 +450,12 @@ function calendarView() {
   return `${pageHead("Calendar", calendarMode === "week" ? `${dateLabel(start)} to ${dateLabel(shiftDay(start, 6))}` : longDate(day))}
     <div class="cal-bar">
       <button class="step" type="button" data-action="calendar-step" data-value="-1" aria-label="Previous ${step}">${icon("back")}</button>
-      <label class="date-pill"><span aria-hidden="true">${esc(relativeDay(day))}</span><input type="date" id="calendar-day" value="${dateParts(day)}" aria-label="Choose date"></label>
+      <label class="date-pill"><span aria-hidden="true">${esc(relativeDay(day))}</span>${icon("disclosure")}<input type="date" id="calendar-day" value="${dateParts(day)}" aria-label="Choose date"></label>
       <button class="step" type="button" data-action="calendar-step" data-value="1" aria-label="Next ${step}">${icon("forward")}</button>
       ${key !== todayKey() ? `<button class="button plain" type="button" data-action="calendar-today">Today</button>` : ""}
       <div class="segmented" role="group" aria-label="Calendar view">${["day", "week"].map(mode => `<button type="button" data-action="calendar-mode" data-value="${mode}" aria-pressed="${mode === calendarMode}">${mode === "day" ? "Day" : "Week"}</button>`).join("")}</div>
     </div>
-    ${calendarMode === "day" ? `${weekStrip}${calendarDayView(day)}` : calendarWeekView(start)}`;
+    ${calendarMode === "day" ? calendarDayView(day, weekStrip) : calendarWeekView(start)}`;
 }
 
 /* More and secondary screens */
@@ -341,14 +463,13 @@ function moreView() {
   const upcomingDates = sync.data.yearMarkers.filter(item => dayString(item.startDay) >= todayKey()).length;
   const completed = sync.data.tasks.filter(task => task.isCompleted && !task.isArchived).length;
   const trash = sync.data.tasks.filter(task => task.isArchived).length;
-  // Settings-style rows: a coloured tile per destination, the value on the right.
-  const row = (id, iconName, label, value = "", tile = "") => `<button type="button" class="row" data-action="view" data-value="${id}"><span class="tile ${tile}">${icon(iconName)}</span><span class="row-label">${label}</span>${value !== "" ? `<span class="row-value">${esc(value)}</span>` : ""}${icon("disclosure", "icon chevron")}</button>`;
+  const row = (id, iconName, label, value = "") => `<button type="button" class="row" data-action="view" data-value="${id}"><span class="browse-glyph">${icon(iconName)}</span><span class="row-label">${label}</span>${value !== "" ? `<span class="row-value">${esc(value)}</span>` : ""}${icon("disclosure", "icon chevron")}</button>`;
   const group = rows => `<div class="section"><div class="group group-with-icons">${rows.join("")}</div></div>`;
   return `${pageHead("Browse")}
-    ${group([row("focus", "focus", "Focus", sync.data.activeFocus ? "Running" : "", "lamp"), row("capture", "capture", "Capture", "", "accent"), row("dates", "dates", "Important Dates", upcomingDates || "", "marker"), row("revision", "revision", "Revision overview", "", "event")])}
-    ${group([row("subjects", "subjects", "Subjects", sync.data.subjects.filter(item => !item.archived).length || "", "accent"), row("projects", "projects", "Projects", sync.data.projects.filter(item => item.status !== "archived").length || "", "connected")])}
-    ${group([row("completed", "completed", "Completed", completed || "", "done"), row("trash", "trash", "Trash", trash || "")])}
-    ${group([row("sync-centre", "sync", "Sync Centre", sync.conflicts.length ? `${sync.conflicts.length} to review` : "", "done"), row("backups", "backups", "Backups"), row("settings", "settings", "Settings"), row("about", "about", "About LifeBoard")])}`;
+    ${group([row("focus", "focus", "Focus", sync.data.activeFocus ? "Running" : ""), row("capture", "capture", "Capture"), row("dates", "dates", "Important Dates", upcomingDates || ""), row("revision", "revision", "Revision overview")])}
+    ${group([row("subjects", "subjects", "Subjects", sync.data.subjects.filter(item => !item.archived).length || ""), row("projects", "projects", "Projects", sync.data.projects.filter(item => item.status !== "archived").length || "")])}
+    ${group([row("completed", "completed", "Completed", completed || ""), row("trash", "trash", "Trash", trash || "")])}
+    ${group([row("sync-centre", "sync", "Sync Centre", sync.conflicts.length ? `${sync.conflicts.length} to review` : ""), row("backups", "backups", "Backups"), row("settings", "settings", "Settings"), row("about", "about", "About LifeBoard")])}`;
 }
 
 function datesView() {
@@ -434,7 +555,7 @@ function searchView() {
   ] : [];
   return `${pageHead("Search")}
     <label class="search-field">${icon("search")}<span class="visually-hidden">Search LifeBoard</span><input id="search-input" type="search" enterkeyhint="search" placeholder="To Dos, projects, subjects, notes" value="${esc(searchText)}" autocomplete="off"></label>
-    ${query ? `${section("To Dos", taskList(matchingTasks, "No matching To Dos", "Try a shorter word."), { count: matchingTasks.length })}${matches.length ? section("Other results", `<div class="group">${matches.map(item => `<button class="row" type="button" ${item.action}><span class="row-label">${esc(item.title)}<small>${esc(item.type)}${item.detail ? `, ${esc(item.detail)}` : ""}</small></span>${icon("disclosure", "icon chevron")}</button>`).join("")}</div>`) : ""}` : empty("Search your LifeBoard", "Find To Dos, events, projects, milestones, subjects and notes.")}`;
+    ${query ? `${section("To Dos", taskList(matchingTasks, "No matching To Dos", "Try a shorter word.", true), { count: matchingTasks.length })}${matches.length ? section("Other results", `<div class="group">${matches.map(item => `<button class="row" type="button" ${item.action}><span class="row-label">${esc(item.title)}<small>${esc(item.type)}${item.detail ? `, ${esc(item.detail)}` : ""}</small></span>${icon("disclosure", "icon chevron")}</button>`).join("")}</div>`) : ""}` : ""}`;
 }
 
 function settingsView() {
@@ -458,7 +579,7 @@ function recoveryView(trash = false) {
 }
 function contextView() {
   const project = contextKind === "project", item = (project ? sync.data.projects : sync.data.subjects).find(x => sameID(x.id, contextID));
-  if (!item) return `${pageHead("Item unavailable")}${empty("This item was removed", "Go back to More to choose another.")}`;
+  if (!item) return `${pageHead("Item unavailable")}${empty("This item was removed", "Go back to Browse to choose another.")}`;
   const rows = sync.data.tasks.filter(t => !t.isArchived && sameID(project ? t.projectID : t.subjectID, item.id));
   const milestones = (item.milestones || []).slice().sort((a, b) => dayString(a.targetDay).localeCompare(dayString(b.targetDay)));
   return `${pageHead(item.title, project ? "Overall progress can be set manually or calculated from tasks or milestones." : "Course and topic progress are maintained by you. Confidence is your own rating from 1 to 5.")}
@@ -473,11 +594,34 @@ function revisionView() {
   const subjects = sync.data.subjects.filter(s => !s.archived);
   return `${pageHead("Revision overview", "Your confidence and planned revision for each subject.")}${subjects.length ? `<div class="group">${subjects.map(s => `<button class="row" type="button" data-action="context" data-kind="subject" data-id="${esc(s.id)}"><span class="row-label">${esc(s.title)}<small>Confidence ${s.confidence} of 5, ${plural(sync.data.tasks.filter(t => taskActive(t) && sameID(t.subjectID, s.id)).length, "active To Do", "active To Dos")}</small></span>${icon("disclosure", "icon chevron")}</button>`).join("")}</div>` : empty("No subjects yet", "Subjects you create on your Mac appear here.")}`;
 }
+const CONFLICT_COLLECTIONS = { tasks: "To Do", events: "Event", projects: "Project", subjects: "Subject", yearMarkers: "Important date", focusSessions: "Focus session", settings: "Settings" };
+// Conflict paths are "collection/recordID/field…"; show them as "To Do “Title”: Field".
+function conflictLabel(path) {
+  const [collection, id, ...rest] = String(path).split("/");
+  const kind = CONFLICT_COLLECTIONS[collection];
+  if (!kind) return path;
+  const field = (collection === "settings" ? [id, ...rest] : rest).filter(Boolean).map(part => part.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase()).join(", ");
+  const fieldLabel = field ? field[0].toUpperCase() + field.slice(1) : "";
+  if (collection === "settings") return fieldLabel ? `Settings: ${fieldLabel}` : "Settings";
+  const record = (sync.data[collection] || []).find(item => sameID(item.id, id)) || (sync.conflictRemote?.[collection] || []).find(item => sameID(item.id, id));
+  const name = record?.title || record?.taskTitle;
+  return `${kind}${name ? ` “${name}”` : ""}${fieldLabel ? `: ${fieldLabel}` : ""}`;
+}
+function conflictValue(value) {
+  if (value === undefined || value === null) return "Deleted";
+  if (typeof value === "string") return value || "Empty";
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  return JSON.stringify(value, null, 2);
+}
 function syncCentreView() {
+  const rejected = sync.rejectedFields?.map(field => field.taskID && sync.data.tasks.some(task => sameID(task.id, field.taskID) && !task.isArchived)
+    ? `<button class="row" type="button" data-action="edit" data-id="${esc(field.taskID)}"><span class="row-label">${esc(field.title)}<small>${esc(field.message)}</small></span>${icon("disclosure")}</button>`
+    : `<div class="row"><span class="row-label">${esc(field.message || "Check the saved edit.")}</span></div>`).join("");
   return `${pageHead("Sync Centre", "Your local changes stay editable while you review conflicting versions.")}
     <div class="group"><div class="row"><span class="row-label">${esc(statusText(sync.status))}<small>${sync.durable ? "Saved on this device" : "Not yet saved on this device"}</small></span></div></div>
+    ${sync.rejectedFields ? section("Upload needs review", rejected ? `<div class="group">${rejected}</div>` : empty("Saved on this device", "Check the sync status before trying again.")) : ""}
     <div class="button-stack"><button class="button secondary full" type="button" data-action="export-data">${icon("export")}<span>Export pending work or a recovery copy</span></button></div>
-    ${sync.conflicts.length ? `<form id="conflict-form">${sync.conflicts.map((path, index) => `<section class="conflict"><h2>${esc(path)}</h2><div class="conflict-versions"><div><h3>This device</h3><pre>${esc(JSON.stringify(valueAtPath(sync.data, path), null, 2) || "Deleted")}</pre></div><div><h3>Other device</h3><pre>${esc(JSON.stringify(valueAtPath(sync.conflictRemote, path), null, 2) || "Deleted")}</pre></div></div><label class="field">Keep<select name="choice-${index}" aria-label="Keep" required><option value="">Choose a version</option><option value="local">This device</option><option value="remote">Other device</option></select></label></section>`).join("")}<button class="button primary full" type="submit">Resolve and sync safely</button></form>` : empty("No conflicts", "Independent changes merge automatically. Changes to the same field on two devices wait here for your choice.")}
+    ${sync.conflicts.length ? `<form id="conflict-form">${sync.conflicts.map((path, index) => `<section class="conflict"><h2>${esc(conflictLabel(path))}</h2><div class="conflict-versions"><div><h3>This device</h3><pre>${esc(conflictValue(valueAtPath(sync.data, path)))}</pre></div><div><h3>Other device</h3><pre>${esc(conflictValue(valueAtPath(sync.conflictRemote, path)))}</pre></div></div><label class="field">Keep<select name="choice-${index}" aria-label="Keep" required><option value="">Choose a version</option><option value="local">This device</option><option value="remote">Other device</option></select></label></section>`).join("")}<button class="button primary full" type="submit">Resolve and sync safely</button></form>` : empty("No conflicts", "Independent changes merge automatically. Changes to the same field on two devices wait here for your choice.")}
     <div class="button-stack"><button class="button tinted full" type="button" data-action="sync-now">${icon("sync")}<span>Sync now</span></button></div>`;
 }
 function aboutView() {
@@ -485,32 +629,78 @@ function aboutView() {
     ${section("Privacy", `<div class="group"><div class="row"><span class="row-label">Your Mac keeps the main copy. Sync sends your LifeBoard records and selected connected-calendar events to your private sync store. Automatic iCloud backup is separate and optional. There are no analytics or ads.</span></div></div>`)}`;
 }
 function gateView() {
-  return `<div class="gate"><img class="brand-mark" src="/icon-192.png" alt="" width="64" height="64"><h1>Verify this connection</h1><p>Your cached work stays on this device until its private workspace is verified.</p>
-    <div class="button-stack">${!sync.closed ? `<button class="button secondary full" type="button" data-action="export-data">Export cached work</button><button class="button primary full" type="button" data-action="sync-now">Retry connection</button>` : ""}<a class="button plain full" href="/connect.html">Reconnect</a></div></div>`;
+  return `<div class="gate"><img class="brand-mark" src="/icon-192.png" alt="" width="64" height="64"><h1>Verify this connection</h1><p>Verify your private workspace to reopen LifeBoard.</p>
+    <div class="button-stack">${sync.cachedWorkspace || sync.recoveryOnly ? '<button class="button secondary full" type="button" data-action="export-data">Export cached work</button>' : ""}${!sync.closed ? '<button class="button primary full" type="button" data-action="sync-now">Retry connection</button>' : ""}<a class="button plain full" href="/connect.html">Reconnect</a></div></div>`;
 }
 
 /* Render */
 function render() {
-  if (!sync.scopeReady || sync.closed || (navigator.onLine && !sync.identityVerified)) {
+  if (!sync.canOpen) {
+    disposeSphereScene();
     renderedState = null;
     if (sheet.open) sheet.close();
     screen.dataset.view = "gate";
     screen.innerHTML = gateView();
     navLeading.innerHTML = ""; navTitle.textContent = "";
+    document.getElementById("add-button").hidden = true;
+    tabbar.hidden = true;
     updateStatus(); return;
   }
-  const state = JSON.stringify({ minute: view === "today" ? nowMinute() : 0, data: sync.data, view, filter, calendarDay, calendarMode, contextKind, contextID, searchText, captureText, previews, captureNotice, focusMinutes, focusCustom, focusTaskID, conflicts: sync.conflicts, done: [...recentlyDone.keys()], day: todayKey() });
+  const state = JSON.stringify({ data: sync.data, view, sphereDay, filter, todoProgressID, calendarDay, calendarMode, contextKind, contextID, searchText, captureText, previews, captureNotice, focusMinutes, focusCustom, focusTaskID, conflicts: sync.conflicts, rejected: sync.rejectedFields, status: ["settings", "sync-centre"].includes(view) ? [sync.status, sync.durable] : null, done: view === "today" ? [] : [...recentlyDone.keys()], day: todayKey() });
   if (state === renderedState) { updateStatus(); return; }
+  if (view === "today" && screen.querySelector(".sphere-stage[data-dragging]")) { updateStatus(); return; }
   renderedState = state;
   const scroll = window.scrollY;
+  const focus = screen.dataset.view === view && ["today", "todo", "search"].includes(view) && screen.contains(document.activeElement) ? document.activeElement : null;
   const renderers = { today: todayView, todo: todoView, capture: captureView, calendar: calendarView, more: moreView, dates: datesView, projects: projectsView, subjects: subjectsView, focus: focusView, search: searchView, settings: settingsView, backups: backupsView, about: aboutView, completed: () => recoveryView(), trash: () => recoveryView(true), context: contextView, "sync-centre": syncCentreView, revision: revisionView };
+  disposeSphereScene();
   screen.dataset.view = view;
   screen.innerHTML = (renderers[view] || todayView)();
+  if (view === "today") {
+    const stage = screen.querySelector(".sphere-stage");
+    updateSphereSelection(stage);
+    const glass = mountGlass(stage.querySelector(".sphere-glass"));
+    const motion = connectSphereDrag(stage, {
+      index: sphereSelection,
+      count: visibleSphereTasks.length,
+      reducedMotion,
+      onFrame(position, pitch, pressure) {
+        paintSphere(stage, position, pitch, pressure);
+        glass?.draw([position * -0.74, 0.18 + pitch, pressure]);
+      },
+      onSelect: selectSphereTask,
+      onEnd: render,
+    });
+    sphereScene = { glass, motion };
+    stage.addEventListener("keydown", event => {
+      if (!["ArrowLeft", "ArrowRight"].includes(event.key)) return;
+      event.preventDefault();
+      selectSphereTask(sphereSelection + (event.key === "ArrowLeft" ? -1 : 1));
+      if (event.target.disabled || !event.target.isConnected) stage.focus({ preventScroll: true });
+    });
+    if (focus?.dataset.action?.startsWith("sphere-") || focus?.dataset.action === "toggle") {
+      const controls = [...screen.querySelectorAll(`[data-action="${focus.dataset.action}"]`)];
+      const replacement = controls.find(button => button.dataset.value === focus.dataset.value && button.dataset.id === focus.dataset.id)
+        || (focus.dataset.action === "sphere-day" ? screen.querySelector('.sphere-date[aria-pressed="true"]') : controls[0]);
+      (replacement || stage).focus({ preventScroll: true });
+    } else if (focus?.classList.contains("sphere-stage")) stage.focus({ preventScroll: true });
+  } else if (view === "todo" && focus?.id === "todo-filter") {
+    screen.querySelector("#todo-filter").focus({ preventScroll: true });
+  } else if (["todo", "search"].includes(view) && (focus?.dataset.action === "todo-progress" || focus?.dataset.progressId)) {
+    const id = focus.dataset.id || focus.dataset.progressId;
+    const selector = focus.dataset.progressId ? "[data-progress-id]" : "[data-action='todo-progress']";
+    const replacement = [...screen.querySelectorAll(selector)].find(control => sameID(control.dataset.id || control.dataset.progressId, id));
+    (replacement || screen).focus({ preventScroll: true });
+  }
+  tabbar.hidden = false;
   tabbar.querySelectorAll("button").forEach(button => {
     const active = button.dataset.tab === view || (moreActive(view) && button.dataset.tab === "more");
     if (active) button.setAttribute("aria-current", "page"); else button.removeAttribute("aria-current");
   });
-  navLeading.innerHTML = moreActive(view) && view !== "more" ? `<button class="back-link" type="button" data-action="back-more" aria-label="Back to Browse">${icon("back")}<span>Browse</span></button>` : "";
+  navLeading.innerHTML = view === "today" ? `<span class="sphere-brand">${icon("today")} LifeBoard</span>` :
+    view === "calendar" && screen.querySelector("#calendar-day-items .strip-group")
+      ? '<button class="calendar-items-link" type="button" data-action="calendar-day-items">Day items</button>' :
+    moreActive(view) && view !== "more" ? `<button class="back-link" type="button" data-action="back-more" aria-label="Back to Browse">${icon("back")}<span>Browse</span></button>` : "";
   navTitle.textContent = document.getElementById("page-title")?.textContent || "";
   document.getElementById("add-button").hidden = !["today", "todo", "calendar", "search", "context"].includes(view);
   updateStatus();
@@ -525,16 +715,30 @@ function observeTitle() {
   titleObserver?.disconnect();
   const title = document.getElementById("page-title");
   if (!title || !("IntersectionObserver" in window)) { topbar.classList.remove("show-title"); return; }
+  topbar.classList.toggle("show-title", title.getBoundingClientRect().bottom <= topbar.getBoundingClientRect().bottom);
   titleObserver = new IntersectionObserver(([entry]) => topbar.classList.toggle("show-title", !entry.isIntersecting && entry.boundingClientRect.top < topbar.offsetHeight), { rootMargin: `-${topbar.offsetHeight}px 0px 0px 0px` });
   titleObserver.observe(title);
 }
-function updateStatus() { statusNode.textContent = statusText(sync.status); statusNode.dataset.tone = statusTone(sync.status); }
+function updateStatus() {
+  const synced = sync.lastSyncedAt && !sync.hasLocalChanges && /^(Syncing|Synced)/.test(sync.status);
+  const detail = statusText(synced ? "Synced just now" : sync.status);
+  const tone = statusTone(sync.status);
+  if (statusNode.textContent !== detail) statusNode.textContent = detail;
+  statusNode.dataset.tone = tone;
+  const label = screen.querySelector("[data-sphere-sync]");
+  if (!label) return;
+  const short = tone === "attention" ? "Needs review" : synced ? "Synced" :
+    !sync.durable ? "Saving…" : sync.cachedWorkspace ? "Saved on iPhone" : "Connecting…";
+  if (label.textContent !== short) label.textContent = short;
+  label.parentElement.dataset.tone = synced ? "synced" : tone;
+  label.parentElement.setAttribute("aria-label", `Sync Centre. ${detail}`);
+}
 function applyCalendarScroll() {
   if (!pendingCalendarScroll || view !== "calendar") return false;
-  pendingCalendarScroll = false;
-  if (calendarMode !== "day") { window.scrollTo(0, 0); return true; }
+  if (calendarMode !== "day") { pendingCalendarScroll = false; window.scrollTo(0, 0); return true; }
   const grid = document.querySelector(".timeline");
   if (!grid) return false;
+  pendingCalendarScroll = false;
   const isToday = dayString(calendarDay) === todayKey();
   const first = scheduleFor(calendarDay).find(item => !item.allDay);
   const anchor = isToday ? nowMinute() - 90 : Math.min(8 * 60, first ? first.start : 8 * 60) - 30;
@@ -545,7 +749,7 @@ function applyCalendarScroll() {
 function setView(next, push = true) {
   view = next;
   if (view === "calendar") pendingCalendarScroll = true;
-  const hash = routeHash({ view, day: view === "calendar" ? dateParts(calendarDay) : null, kind: view === "context" ? contextKind : null, id: view === "context" ? contextID : null });
+  const hash = routeHash({ view, day: view === "calendar" ? dateParts(calendarDay) : view === "today" ? dateParts(sphereDay) : null, kind: view === "context" ? contextKind : null, id: view === "context" ? contextID : null });
   if (push && location.hash !== hash) history.pushState(null, "", hash);
   render(); screen.focus({ preventScroll: true });
   if (!applyCalendarScroll()) window.scrollTo(0, 0);
@@ -560,6 +764,7 @@ function reversible(change, message, { deferRender = false } = {}) {
   const before = structuredClone(sync.data);
   try { sync.mutate(change); } catch (error) { showToast(error.message); return false; }
   undoOperation = inverseOperation(before, sync.data);
+  undoSphereTaskID = view === "today" ? sphereTaskID : null;
   if (deferRender) requestAnimationFrame(() => render()); else render();
   showToast(message, true);
   return true;
@@ -603,7 +808,7 @@ function openSheet(title, content, onSubmit, { confirm = "Save", footer = "", au
   sheet.querySelector("form").addEventListener("submit", event => { event.preventDefault(); onSubmit(new FormData(event.currentTarget)); });
 }
 function actionSheet(title, rows) {
-  presentSheet(`<div class="sheet-content"><div class="sheet-grabber" aria-hidden="true"></div><div class="sheet-head"><span></span><h2 id="sheet-title">${esc(title)}</h2><button class="button plain confirm" type="button" data-action="close-sheet">Done</button></div><div class="sheet-body"><div class="group group-with-icons">${rows}</div></div></div>`);
+  presentSheet(`<div class="sheet-content"><div class="sheet-grabber" aria-hidden="true"></div><div class="sheet-head"><span></span><h2 id="sheet-title">${esc(title)}</h2><button class="button plain" type="button" data-action="close-sheet">Cancel</button></div><div class="sheet-body"><div class="group group-with-icons">${rows}</div></div></div>`);
 }
 function closeSheet() {
   editingTaskID = null;
@@ -754,6 +959,41 @@ function scheduleClashes(draft, excludingID = null) {
   if (busyIntervals(sync.data, draft.scheduledDay, exclusions).some(span => draft.startMinutes < span.end && Math.min(1440, end) > span.start)) return true;
   return end > 1440 && busyIntervals(sync.data, shiftDay(draft.scheduledDay, 1), exclusions).some(span => span.start < end - 1440 && span.end > 0);
 }
+function moveSphereTask(id) {
+  const task = sync.data.tasks.find(item => sameID(item.id, id) && taskActive(item));
+  if (!task) return;
+  const fields = ["scheduledDay", "scheduledStartMinutes", "scheduledDurationMinutes"];
+  const schedule = record => Object.fromEntries(fields.map(field => [field, record[field]]));
+  const original = schedule(task);
+  openSheet("Move To Do", `<div class="form-group">
+    ${formRow("Planned date", `<input type="date" name="moveDay" value="${dateParts(task.scheduledDay || sphereDay || today())}">`)}
+    ${formRow("Start time", `<input type="time" name="moveTime" value="${task.scheduledStartMinutes == null ? "" : timeLabel(task.scheduledStartMinutes)}">`)}
+  </div>`, form => {
+    const current = sync.data.tasks.find(item => sameID(item.id, id) && taskActive(item));
+    if (!current) { closeSheet(); showToast("This To Do changed on another device."); return; }
+    const day = fromDayString(form.get("moveDay")) || undefined;
+    const time = form.get("moveTime");
+    const start = time ? Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5)) : undefined;
+    const duration = current.scheduledDurationMinutes || current.estimatedMinutes || 30;
+    const draft = { scheduledDay: day, scheduledStartMinutes: start, scheduledDurationMinutes: start == null ? undefined : duration };
+    const merged = patchDraft(original, draft, schedule(current));
+    if (merged.conflicts.length) { showToast("The planned time changed elsewhere. Reopen Move to review it."); return; }
+    const { scheduledDay, scheduledStartMinutes, scheduledDurationMinutes } = merged.data;
+    if (scheduledStartMinutes != null && !scheduledDay) { showToast("Choose a planned date for that time."); return; }
+    if (scheduleClashes({ scheduledDay, startMinutes: scheduledStartMinutes, estimatedMinutes: scheduledDurationMinutes || duration }, id)) {
+      showToast("That time overlaps another item. Choose another time."); return;
+    }
+    const saved = reversible(data => {
+      const target = data.tasks.find(item => sameID(item.id, id));
+      for (const field of fields) {
+        if (merged.data[field] == null) delete target[field];
+        else target[field] = merged.data[field];
+      }
+      target.modifiedAt = timestamp();
+    }, scheduledDay ? `Moved to ${inlineDay(scheduledDay)}` : "Removed from Calendar");
+    if (saved) closeSheet();
+  }, { confirm: "Move" });
+}
 function manualAdd(prefill = {}) {
   parsedTitle = null;
   openSheet("New To Do", taskFields({ estimatedMinutes: sync.data.settings?.defaultTaskMinutes || 30, ...prefill }, { isNew: true }), form => {
@@ -778,6 +1018,10 @@ function editTask(id) {
     Object.assign(candidate, { title: draft.title, notes: draft.notes, priority: draft.priority, estimatedMinutes: draft.estimatedMinutes, completionPercent: draft.completionPercent, isCompleted: draft.completionPercent >= 100 });
     candidate.completedAt = candidate.isCompleted ? (candidate.completedAt || timestamp()) : null;
     for (const key of ["dueDay", "scheduledDay", "subjectID", "projectID"]) { if (draft[key]) candidate[key] = draft[key]; else delete candidate[key]; }
+    // A topic belongs to one subject and a milestone to one project; the server rejects
+    // stale links, which would otherwise stop this phone syncing.
+    if (!sameID(candidate.subjectID, task.subjectID)) delete candidate.topicID;
+    if (!sameID(candidate.projectID, task.projectID)) delete candidate.milestoneID;
     if (draft.startMinutes != null && draft.scheduledDay) { candidate.scheduledStartMinutes = draft.startMinutes; candidate.scheduledDurationMinutes = draft.estimatedMinutes; }
     else { delete candidate.scheduledStartMinutes; delete candidate.scheduledDurationMinutes; }
     const current = sync.data.tasks.find(item => sameID(item.id, id));
@@ -887,7 +1131,7 @@ function stopFocus(completed = false) {
   }); render(); showToast(completed ? "Focus complete" : "Focus session saved");
 }
 function tickFocus() {
-  if (!sync.scopeReady || sync.closed || (navigator.onLine && !sync.identityVerified)) return;
+  if (!sync.canOpen) return;
   const active = sync.data.activeFocus; if (!active || active.pausedAt) return;
   const seconds = focusRemaining(active);
   const clock = document.getElementById("focus-clock");
@@ -936,6 +1180,7 @@ document.addEventListener("click", event => {
   }
   const button = event.target.closest("[data-action]"); if (!button) return;
   const action = button.dataset.action, id = button.dataset.id, value = button.dataset.value;
+  if (button.getAttribute("aria-disabled") === "true") return;
   if (action === "view") {
     // Moving from a new To Do to Capture carries what was typed.
     const typed = value === "capture" && sheet.open ? sheet.querySelector("[data-parse-title]")?.value.trim() : "";
@@ -947,9 +1192,22 @@ document.addEventListener("click", event => {
   else if (action === "context") { contextKind = button.dataset.kind; contextID = id; setView("context"); }
   else if (action === "calendar-mode") { calendarMode = value; pendingCalendarScroll = true; render(); if (!applyCalendarScroll()) window.scrollTo(0, 0); }
   else if (action === "calendar-today") { calendarDay = today(); setView("calendar"); }
+  else if (action === "calendar-day-items") {
+    const items = document.getElementById("calendar-day-items");
+    items?.scrollIntoView({ block: "start", behavior: reducedMotion.matches ? "auto" : "smooth" });
+    items?.focus({ preventScroll: true });
+  }
   else if (action === "calendar-pick") { const day = fromDayString(value); if (day) { calendarDay = day; setView("calendar"); } }
   else if (action === "search-calendar") { const day = fromDayString(value); if (day) { calendarDay = day; calendarMode = "day"; setView("calendar"); } }
   else if (action === "calendar-step") { calendarDay = shiftDay(calendarDay, Number(value) * (calendarMode === "week" ? 7 : 1)); setView("calendar"); }
+  else if (action === "sphere-day") selectSphereDay(fromDayString(value));
+  else if (action === "sphere-week") {
+    const [start] = sphereWeek(sphereDay || today(), sync.data.settings?.weekStartsMonday !== false);
+    selectSphereDay(shiftDay(start, value === "1" ? 7 : -1));
+  }
+  else if (action === "sphere-step") selectSphereTask(sphereSelection + Number(value));
+  else if (action === "sphere-pick") selectSphereTask(visibleSphereTasks.findIndex(task => sameID(task.id, id)));
+  else if (action === "sphere-move") moveSphereTask(id);
   else if (action === "subtask-toggle") {
     try { sync.mutate(data => { const task = data.tasks.find(t => sameID(t.id, id)), subtask = task?.subtasks?.find(s => s.id === button.dataset.subtask); if (subtask) { subtask.isCompleted = !subtask.isCompleted; task.modifiedAt = timestamp(); } }); } catch (error) { showToast(error.message); return; }
     const pressed = button.getAttribute("aria-pressed") !== "true";
@@ -958,13 +1216,11 @@ document.addEventListener("click", event => {
   }
   else if (action === "restore-task") reversible(data => { const task = data.tasks.find(t => sameID(t.id, id)); if (task) { task.isArchived = false; task.isCompleted = false; task.completionPercent = 0; task.completedAt = null; task.modifiedAt = timestamp(); } }, "To Do restored");
   else if (action === "export-data") downloadJSON(sync.data, "LifeBoard-phone-recovery.json");
-  else if (action === "sync-now") sync.sync();
+  else if (action === "sync-now") sync.sync({ manual: true });
   else if (action === "logout") { fetch("/api/logout", { method: "POST" }).then(async response => { if (!response.ok) throw new Error(); await sync.clearLocal(); captureText = ""; previews = []; location.href = "/connect.html"; }).catch(() => showToast("Couldn't sign out safely. Try again while online.")); }
   else if (["capture", "focus", "calendar"].includes(action)) setView(action);
-  // As on the Mac, a To Do added from Today is planned for today and one added
-  // from the calendar for the day shown; elsewhere it starts undated.
-  else if (action === "manual-add") manualAdd(view === "calendar" ? { scheduledDay: calendarDay } : view === "today" ? { scheduledDay: today() } : {});
-  else if (action === "filter") { filter = value; render(); }
+  else if (action === "manual-add") manualAdd(view === "calendar" ? { scheduledDay: calendarDay } : view === "today" ? { scheduledDay: sphereDay || today() } : {});
+  else if (action === "todo-progress") { todoProgressID = sameID(todoProgressID, id) ? null : id; render(); }
   else if (action === "edit") editTask(id);
   else if (action === "task-edit") { closeSheet(); setTimeout(() => editTask(id), reducedMotion.matches ? 0 : 160); }
   else if (action === "task-focus") { focusTaskID = id; closeSheet(); setView("focus"); }
@@ -977,7 +1233,7 @@ document.addEventListener("click", event => {
   else if (action === "task-move") { const day = value === "today" ? today() : tomorrow(); reversible(data => { const item = data.tasks.find(task => sameID(task.id, id)); if (!item) return; item.scheduledDay = day; item.modifiedAt = timestamp(); }, `Moved to ${value}`); closeSheet(); }
   else if (action === "task-unschedule") { reversible(data => { const item = data.tasks.find(task => sameID(task.id, id)); if (!item) return; delete item.scheduledDay; delete item.scheduledStartMinutes; delete item.scheduledDurationMinutes; item.modifiedAt = timestamp(); }, "Removed from Calendar"); closeSheet(); }
   else if (action === "task-delete") { editingTaskID = null; reversible(data => { const task = data.tasks.find(task => sameID(task.id, id)); if (task) { task.isArchived = true; task.modifiedAt = timestamp(); } }, "Moved to Trash"); closeSheet(); }
-  else if (action === "undo" && undoOperation) { let conflicts = []; try { sync.mutate(data => { conflicts = applyInverse(data, undoOperation); }); } catch (error) { showToast(error.message); return; } undoOperation = null; render(); showToast(conflicts.length ? "Some fields changed elsewhere and were kept." : "Undone"); }
+  else if (action === "undo" && undoOperation) { let conflicts = []; try { sync.mutate(data => { conflicts = applyInverse(data, undoOperation); }); } catch (error) { showToast(error.message); return; } undoOperation = null; if (view === "today" && undoSphereTaskID) sphereTaskID = undoSphereTaskID; undoSphereTaskID = null; render(); showToast(conflicts.length ? "Some fields changed elsewhere and were kept." : "Undone"); }
   else if (action === "interpret") { clearTimeout(captureTimer); captureText = document.getElementById("capture-text")?.value || captureText; previews = interpretText(captureText, sync.data); document.getElementById("capture-preview").innerHTML = capturePreview(); if (!previews.length) showToast("Type something to capture first."); }
   else if (action === "add-previews") addPreviews();
   else if (action === "focus-preset") { focusMinutes = Number(value); focusCustom = false; render(); }
@@ -992,7 +1248,7 @@ document.addEventListener("click", event => {
 let parseTimer;
 document.addEventListener("input", event => {
   if (event.target.classList?.contains("range")) event.target.style.setProperty("--p", `${event.target.value}%`);
-  if (event.target.dataset.progressId) { const output = event.target.parentElement.querySelector("output"); if (output) output.textContent = `${event.target.value}%`; }
+  if (event.target.dataset.progressId) { const output = event.target.parentElement.querySelector("output"); if (output) output.textContent = Number(event.target.value) || event.target.closest(".sphere-card, .todo-entry") ? `${event.target.value}%` : ""; }
   if (event.target.name === "completionPercent") document.getElementById("form-progress-value").textContent = `${event.target.value}%`;
   if (event.target.dataset.parseTitle) { clearTimeout(parseTimer); const input = event.target; parseTimer = setTimeout(() => applyTitleParse(input), 180); }
   else if (event.target.form?.id === "sheet-form" && event.target.name) { event.target.dataset.touched = "1"; if (event.target.name === "scheduledDay") syncQuickDays(event.target.form); }
@@ -1012,6 +1268,7 @@ document.addEventListener("input", event => {
   }
 });
 document.addEventListener("change", event => {
+  if (event.target.id === "todo-filter") { filter = event.target.value; todoProgressID = null; render(); return; }
   if (event.target.id === "calendar-day") { const day = fromDayString(event.target.value); if (day) { calendarDay = day; setView("calendar"); } return; }
   if (event.target.id === "focus-task") { focusTaskID = event.target.value; return; }
   if (event.target.dataset.progressId) {
@@ -1038,33 +1295,61 @@ document.addEventListener("change", event => {
     }
   }
 });
-window.addEventListener("popstate", () => { route = readRoute(location.hash); calendarDay = fromDayString(route.day) || calendarDay; contextKind = route.kind; contextID = route.id; setView(route.view, false); });
+window.addEventListener("popstate", () => {
+  route = readRoute(location.hash);
+  if (route.view === "calendar") calendarDay = fromDayString(route.day) || calendarDay;
+  if (route.view === "today") selectSphereDay(fromDayString(route.day) || today(), false);
+  contextKind = route.kind; contextID = route.id; setView(route.view, false);
+});
 document.addEventListener("submit", event => { if (event.target.id === "conflict-form") { event.preventDefault(); const fields = new FormData(event.target), choices = Object.fromEntries(sync.conflicts.map((path, index) => [path, fields.get(`choice-${index}`)])); downloadJSON({ local: sync.data, remote: sync.conflictRemote }, "LifeBoard-conflict-recovery.json"); try { sync.resolveConflicts(choices); sync.sync(); } catch (error) { showToast(error.message); } } });
-sync.addEventListener("change", () => { updateStatus(); if (!sync.scopeReady || sync.closed || (!sync.identityVerified && navigator.onLine)) { render(); return; } if (editingTaskID && !sync.data.tasks.some(t => sameID(t.id, editingTaskID) && !t.isArchived)) { closeSheet(); showToast("This To Do was removed on another device."); } if (!document.activeElement?.matches("input,textarea,select")) render(); });
+sync.addEventListener("workspacechange", () => {
+  clearTimeout(captureTimer);
+  captureText = ""; previews = []; captureNotice = ""; searchText = "";
+  sphereTaskID = null; sphereSelection = 0;
+  undoOperation = null; undoSphereTaskID = null;
+  clearTimeout(toastTimer); toast.hidden = true;
+});
+sync.addEventListener("change", () => {
+  updateStatus();
+  if (!sync.canOpen) { render(); return; }
+  if (editingTaskID && !sync.data.tasks.some(t => sameID(t.id, editingTaskID) && !t.isArchived)) {
+    closeSheet(); showToast("This To Do was removed on another device.");
+  }
+  if (!document.activeElement?.matches("input,textarea,select")) { render(); applyCalendarScroll(); }
+});
 window.addEventListener("online", () => sync.sync());
-window.addEventListener("offline", () => { sync.status = "Offline · changes waiting"; updateStatus(); });
+window.addEventListener("offline", () => sync.offline());
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { tickFocus(); tickNow(); render(); sync.sync(); } });
+window.addEventListener("pageshow", event => { if (event.persisted) sync.sync(); });
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/service-worker.js").catch(() => {});
-setInterval(() => { tickFocus(); if (!document.hidden) sync.sync(); }, 20000);
+setInterval(() => { if (!document.hidden && !sync.timer) sync.sync(); }, 20000);
 let lastMinute = nowMinute(), lastDayKey = todayKey();
 setInterval(() => {
   tickFocus();
   if (document.hidden) return;
   tickNow();
   const minute = nowMinute(), dayKey = todayKey();
-  if (dayKey !== lastDayKey) { if (dayString(calendarDay) === lastDayKey) calendarDay = today(); lastDayKey = dayKey; }
-  if (minute !== lastMinute) { lastMinute = minute; if (["today", "calendar"].includes(view) && !sheet.open && !document.activeElement?.matches("input,textarea,select")) render(); }
+  const changedDay = dayKey !== lastDayKey;
+  if (changedDay) { if (dayString(calendarDay) === lastDayKey) calendarDay = today(); lastDayKey = dayKey; }
+  if (minute !== lastMinute || changedDay) { lastMinute = minute; if ((view === "calendar" || (view === "today" && changedDay)) && !sheet.open && !document.activeElement?.matches("input,textarea,select")) render(); }
 }, 1000);
 sync.ready.then(async () => {
-  if (navigator.onLine) { try { await sync.verifyIdentity(); } catch { render(); return; } }
-  render(); applyCalendarScroll(); if (route.task) editTask(route.task); sync.sync();
+  function openRoutedTask() {
+    const id = route.task;
+    if (!id || !sync.canOpen || sheet.open || !sync.data.tasks.some(task => sameID(task.id, id))) return;
+    route.task = null;
+    editTask(id);
+  }
+  render(); applyCalendarScroll();
+  openRoutedTask();
+  await sync.sync({ manual: true });
+  openRoutedTask();
 });
 
 // A connection established in another tab must invalidate this tab immediately.
 window.addEventListener("storage", event => {
   if (event.key === "lifeboard.connected.workspace" && event.newValue !== sync.storage.workspaceID) {
-    sync.closed = true; sync.identityVerified = false; sync.epoch++; clearTimeout(sync.timer);
-    sync.status = "Workspace connection changed · reconnect"; render();
+    sync.invalidateWorkspace();
   }
 });
-if ("BroadcastChannel" in window) { const channel = new BroadcastChannel("lifeboard-workspace"); channel.onmessage = event => { if (event.data.workspaceID !== sync.storage.workspaceID) { sync.closed = true; sync.identityVerified = false; sync.epoch++; clearTimeout(sync.timer); sync.status = "Workspace connection changed · reconnect"; render(); } }; }
+if ("BroadcastChannel" in window) { const channel = new BroadcastChannel("lifeboard-workspace"); channel.onmessage = event => { if (event.data.workspaceID !== sync.storage.workspaceID) sync.invalidateWorkspace(); }; }

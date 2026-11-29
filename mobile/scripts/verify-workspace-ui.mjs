@@ -66,7 +66,7 @@ try {
   context = await browser.newContext({ viewport: { width: 820, height: 1000 }, acceptDownloads: true });
   page = await context.newPage(); page.setDefaultTimeout(15_000); page.on('pageerror', error => errors.push(error.message));
   await page.goto(base + '/#view=todo'); await synced();
-  await page.getByRole('tab', { name: /Anytime/ }).click();
+  await page.getByRole('combobox', { name: 'To Do scope' }).selectOption('Anytime');
   await page.getByRole('button', { name: /Private cached workspace A task.*30 min/ }).click();
   await page.getByRole('dialog').waitFor({ state: 'visible' });
   assert.equal((await durable('workspace:' + oldID)).data.tasks[0].notes, 'Synthetic recovery marker A');

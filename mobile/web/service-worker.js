@@ -1,10 +1,10 @@
-const CACHE = "lifeboard-shell-v17";
-const SHELL = ["/", "/tokens.css", "/app.css", "/app.js", "/icons.js", "/sync.js", "/capture.js", "/task-groups.js", "/navigation.js", "/task-features.js", "/scheduling.js", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png"];
+const CACHE = "lifeboard-shell-v21";
+const SHELL = ["/", "/tokens.css", "/app.css", "/companion.css", "/task-sphere.css", "/app.js", "/task-sphere.js", "/sphere-glass.js", "/icons.js", "/sync.js", "/capture.js", "/task-groups.js", "/navigation.js", "/task-features.js", "/scheduling.js", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png"];
 self.addEventListener("install", event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(SHELL)).then(() => self.skipWaiting()));
 });
 self.addEventListener("activate", event => {
-  event.waitUntil(Promise.all([caches.keys().then(keys => Promise.all(keys.filter(key => key !== CACHE).map(key => caches.delete(key)))), self.clients.claim()]));
+  event.waitUntil(Promise.all([caches.keys().then(keys => Promise.all(keys.filter(key => key.startsWith("lifeboard-shell-") && key !== CACHE).map(key => caches.delete(key)))), self.clients.claim()]));
 });
 self.addEventListener("fetch", event => {
   const url = new URL(event.request.url);

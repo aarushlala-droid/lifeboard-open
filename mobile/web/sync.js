@@ -68,6 +68,19 @@ function hasContent(document) {
   return COLLECTIONS.some(key => document[key]?.length) || Boolean(document.activeFocus);
 }
 
+async function requestJSON(path, options) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8000);
+  try {
+    const response = await fetch(path, { ...options, signal: controller.signal });
+    const body = response.ok ? await response.json() :
+      response.status === 400 ? await response.json().catch(() => null) : null;
+    return { response, body };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 export class LifeBoardSync extends EventTarget {
   constructor() {
     super();
@@ -80,27 +93,43 @@ export class LifeBoardSync extends EventTarget {
     this.timer = null;
     this.mutationVersion = 0;
     this.pendingSync = false;
+    this.hasLocalChanges = false;
+    this.retryFailures = 0;
+    this.rejectedFields = null;
     this.conflicts = [];
     this.conflictRemote = null;
     this.durable = false;
     this.storage = new DocumentStorage();
     this.epoch = 0;
     this.identityVerified = false;
+    this.cachedWorkspace = false;
+    this.connectionBlocked = false;
     this.scopeReady = false;
     this.closed = false;
     this.persistence = Promise.resolve();
     this.persistenceVersion=0;
     this.ready = this.storage.load().then(state => {
-      if (state) { this.data = state.data; this.base = state.base; this.revision = state.revision; this.conflicts = state.conflicts || []; this.conflictRemote = state.conflictRemote || null; }
+      if (state) {
+        this.data = state.data; this.base = state.base; this.revision = state.revision; this.conflicts = state.conflicts || []; this.conflictRemote = state.conflictRemote || null;
+        this.cachedWorkspace = Boolean(this.storage.workspaceID && state.workspaceID === this.storage.workspaceID);
+        this.connectionBlocked = Boolean(state.accessBlocked || this.storage.blocked);
+        this.hasLocalChanges = this.base ? !same(this.data, this.base) : hasContent(this.data);
+        if (this.connectionBlocked) this.status = "Connection expired · reconnect this device";
+        else if (this.cachedWorkspace) this.status = this.hasLocalChanges ? "Changes waiting" : "Saved on this device";
+      }
       else if (this.storage.workspaceID) { this.data=emptyDocument();this.base=null;this.revision=0; }
       this.durable = true; this.scopeReady = true;
       this.emit();
     }).catch(() => { this.status = "Storage unavailable · export your pending work before closing"; this.emit(); });
   }
 
+  get canOpen() {
+    return this.scopeReady && !this.closed && !this.connectionBlocked && (this.identityVerified || this.cachedWorkspace);
+  }
+
   emit() { this.dispatchEvent(new Event("change")); }
   persist(stateOverride, workspaceID = this.storage.workspaceID) {
-    const state = structuredClone(stateOverride || { data: this.data, base: this.base, revision: this.revision, conflicts: this.conflicts, conflictRemote: this.conflictRemote });
+    const state = structuredClone(stateOverride || { data: this.data, base: this.base, revision: this.revision, conflicts: this.conflicts, conflictRemote: this.conflictRemote, accessBlocked: this.connectionBlocked });
     this.durable = false;
     const version=++this.persistenceVersion;
     // Capture the namespace when the operation is queued. A later identity
@@ -118,8 +147,33 @@ export class LifeBoardSync extends EventTarget {
     this.closed = true; this.epoch++; this.pendingSync = false;
     clearTimeout(this.timer); await this.ready; await this.persistence;
     await this.storage.clear();
+    this.storage.markBlocked(false);
     for (const key of [CACHE_KEY, BASE_KEY, REVISION_KEY, "lifeboard.capture.draft", "lifeboard.mobile.state.v2", "lifeboard.connected.workspace", "lifeboard.mobile.lastWorkspace"]) { try { localStorage.removeItem(key); } catch {} }
-    this.data = emptyDocument(); this.base = null; this.revision = 0; this.conflicts = []; this.conflictRemote = null; this.emit();
+    this.data = emptyDocument(); this.base = null; this.revision = 0; this.conflicts = []; this.conflictRemote = null;
+    this.cachedWorkspace = false;
+    this.emit();
+  }
+  offline() {
+    if (this.connectionBlocked || this.closed || this.conflicts.length || this.rejectedFields) return;
+    this.status = this.hasLocalChanges ? "Offline · changes waiting" : "Offline";
+    this.emit();
+  }
+  lockConnection(status) {
+    this.identityVerified = false;
+    this.connectionBlocked = true;
+    this.status = status;
+    this.storage.markBlocked(true);
+    this.emit();
+    if (this.cachedWorkspace) return this.persist();
+  }
+  invalidateWorkspace() {
+    this.closed = true;
+    this.recoveryOnly = this.cachedWorkspace;
+    this.identityVerified = false;
+    this.epoch++;
+    clearTimeout(this.timer);
+    this.status = "Workspace connection changed · reconnect";
+    this.emit();
   }
   async verifyIdentity() {
     if (!globalThis.window) { this.identityVerified = true; return; } // Test runners inject snapshot transport; browsers always verify scope.
@@ -128,15 +182,19 @@ export class LifeBoardSync extends EventTarget {
     const checkCurrent = () => {
       if (this.closed || epoch !== this.epoch || checkVersion !== this.identityCheckVersion) throw new Error("signedout");
     };
-    const response = await fetch('/api/session', {cache:'no-store'});
-    if (response.status===401) { this.identityVerified=false; throw new Error('unauthorised'); }
-    if (!response.ok) throw new Error('identity');
-    const identity = await response.json();
+    const { response, body: identity } = await requestJSON("/api/session", { cache: "no-store" });
     checkCurrent();
-    if (!identity.workspaceID) throw new Error('identity');
+    if (response.status === 401 || response.status === 403) {
+      await this.lockConnection("Connection expired · reconnect this device");
+      throw new Error("unauthorised");
+    }
+    if (!response.ok) throw new Error('identity');
+    if (!identity?.workspaceID) throw new Error('identity');
     if (this.storage.workspaceID !== identity.workspaceID) {
+      const hadWorkspace = Boolean(this.storage.workspaceID);
       const migrateLegacy = !this.storage.workspaceID && identity.ownerLegacy === true;
       this.identityVerified = false; this.scopeReady = false;
+      this.storage.markBlocked(true);
       clearTimeout(this.timer); this.emit();
       // Keep the previous identity and document intact for recovery until the
       // new scope is durably ready. Loading is explicit and does not repin it.
@@ -146,7 +204,7 @@ export class LifeBoardSync extends EventTarget {
       const next = state || (migrateLegacy
         ? {data:this.data,base:this.base,revision:this.revision,conflicts:this.conflicts,conflictRemote:this.conflictRemote}
         : {data:emptyDocument(),base:null,revision:0,conflicts:[],conflictRemote:null});
-      await this.persist(next, identity.workspaceID); checkCurrent();
+      await this.persist({ ...next, accessBlocked: false }, identity.workspaceID); checkCurrent();
       if (!this.durable) {
         // Only the staged new-scope save failed. The drained old-scope copy
         // remains durable and can be exported or used for a safe retry.
@@ -155,14 +213,24 @@ export class LifeBoardSync extends EventTarget {
         this.emit(); throw new Error('storage');
       }
       this.storage.workspaceID = identity.workspaceID;
+      this.storage.pinWorkspace();
       this.data=structuredClone(next.data);this.base=structuredClone(next.base);this.revision=next.revision;
       this.conflicts=structuredClone(next.conflicts||[]);this.conflictRemote=structuredClone(next.conflictRemote||null);
+      this.hasLocalChanges = this.base ? !same(this.data, this.base) : hasContent(this.data);
+      this.cachedWorkspace = true;
+      this.lastSyncedAt = null;
+      this.rejectedFields = null;
+      if (hadWorkspace) this.dispatchEvent(new Event("workspacechange"));
     }
     checkCurrent();
+    const previouslyBlocked = this.connectionBlocked;
+    this.connectionBlocked = false;
+    this.storage.markBlocked(false);
     this.scopeReady = true; this.identityVerified = true; this.emit();
+    if (previouslyBlocked) await this.persist();
   }
   resolveConflicts(choices) {
-    if(globalThis.window&&(!this.scopeReady||this.closed||(navigator.onLine&&!this.identityVerified)))throw new Error("Reconnect and verify this workspace before editing");
+    if (globalThis.window && !this.canOpen) throw new Error("Reconnect and verify this workspace before editing");
     if (!this.conflictRemote) throw new Error("Sync again to load conflicting versions");
     const nextBase = structuredClone(this.base || emptyDocument());
     const next = structuredClone(this.data);
@@ -179,53 +247,86 @@ export class LifeBoardSync extends EventTarget {
   }
 
   mutate(change) {
-    if(globalThis.window&&(!this.scopeReady||this.closed||(navigator.onLine&&!this.identityVerified)))throw new Error("Reconnect and verify this workspace before editing");
+    if (globalThis.window && !this.canOpen) throw new Error("Reconnect and verify this workspace before editing");
     const next = structuredClone(this.data);
     change(next);
     this.data = next;
     this.markChanged();
   }
   replace(next) {
-    if(globalThis.window&&(!this.scopeReady||this.closed||(navigator.onLine&&!this.identityVerified)))throw new Error("Reconnect and verify this workspace before editing");
+    if (globalThis.window && !this.canOpen) throw new Error("Reconnect and verify this workspace before editing");
     this.data = structuredClone(next);
     this.markChanged();
   }
   markChanged() {
     this.mutationVersion++;
+    this.hasLocalChanges = true;
+    this.rejectedFields = null;
     this.status = navigator.onLine ? "Changes waiting" : "Offline · changes waiting";
     this.persist();
-    clearTimeout(this.timer);
     if (this.busy) this.pendingSync = true;
-    else this.timer = setTimeout(() => this.sync(), 400);
+    else this.scheduleSync(400);
   }
 
-  async sync() {
+  scheduleSync(delay) {
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => { this.timer = null; this.sync(); }, delay);
+  }
+
+  acknowledge(merged, revision, localVersion) {
+    const unchanged = this.cachedWorkspace && this.revision === revision && !this.conflicts.length && same(this.base, merged) && this.mutationVersion === localVersion;
+    this.base = structuredClone(merged);
+    this.revision = revision;
+    this.conflicts = [];
+    this.conflictRemote = null;
+    this.rejectedFields = null;
+    this.retryFailures = 0;
+    this.hasLocalChanges = this.mutationVersion !== localVersion;
+    this.lastSyncedAt = new Date();
+    this.status = this.hasLocalChanges ? "Changes waiting" : "Synced just now";
+    if (unchanged) { this.emit(); return; }
+    return this.persist().then(() => { if (this.durable && this.storage.workspaceID) this.cachedWorkspace = true; });
+  }
+
+  async sync({ manual = false } = {}) {
     if (this.closed) return;
     const epoch = this.epoch;
     await this.ready;
     await this.persistence;
+    if (!this.durable && manual && this.scopeReady) await this.persist();
     if (!this.durable) { this.status = "Storage unavailable · export pending work"; this.emit(); return; }
     if (this.busy) { this.pendingSync = true; return; }
     if (!navigator.onLine) {
-      if (!navigator.onLine) { this.status = "Offline · changes waiting"; this.emit(); }
+      this.offline();
       return;
     }
+    if (!manual && (this.connectionBlocked || this.rejectedFields)) return;
     if (this.closed || epoch !== this.epoch) return;
+    clearTimeout(this.timer); this.timer = null;
     this.busy = true;
-    this.status = "Syncing…";
+    if (!this.conflicts.length) this.status = "Syncing…";
     this.emit();
+    let retryDelay = null;
     try {
       await this.verifyIdentity();
       if (this.closed || epoch !== this.epoch) return;
       if (!this.durable) return;
       for (let attempt = 0; attempt < 3; attempt++) {
-        const response = await fetch("/api/snapshot", { cache: "no-store", headers: this.storage.workspaceID ? {"X-LifeBoard-Workspace":this.storage.workspaceID} : {} });
-        if (response.status === 403) { this.identityVerified=false;this.status="Workspace connection changed · reconnect";this.emit();return; }
-        if (response.status === 401) { this.status = "Connection expired · reconnect this device"; this.emit(); return; }
-        if (!response.ok) throw new Error("fetch");
-        const latest = await response.json();
+        const { response, body: latest } = await requestJSON("/api/snapshot", { cache: "no-store", headers: this.storage.workspaceID ? {"X-LifeBoard-Workspace":this.storage.workspaceID} : {} });
         if (this.closed || epoch !== this.epoch) return;
-        if (latest.data && latest.data.schemaVersion !== 3) throw new Error("schema");
+        if (response.status === 403 || response.status === 401) {
+          await this.lockConnection(response.status === 403 ? "Workspace connection changed · reconnect" : "Connection expired · reconnect this device");
+          return;
+        }
+        if (!response.ok) throw new Error("fetch");
+        if (latest.data && latest.data.schemaVersion !== 3) {
+          this.rejectedFields = [];
+          this.status = "Sync needs review · newer data format";
+          this.emit();
+          return;
+        }
+        await this.persistence;
+        if (!this.durable || this.closed || epoch !== this.epoch) return;
         const local = structuredClone(this.data);
         const localVersion = this.mutationVersion;
         let merged;
@@ -256,22 +357,31 @@ export class LifeBoardSync extends EventTarget {
         if (latest.data && same(merged, latest.data)) {
           if (this.mutationVersion === localVersion) this.data = merged;
           else this.pendingSync = true;
-          this.base = structuredClone(merged);
-          this.revision = latest.revision;
-          this.lastSyncedAt = new Date();
-          this.status = this.pendingSync ? "Changes waiting" : "Synced just now";
-          await this.persist();
+          await this.acknowledge(merged, latest.revision, localVersion);
           return;
         }
-        const saved = await fetch("/api/snapshot", {
+        const { response: saved, body: result } = await requestJSON("/api/snapshot", {
           method: "PUT", headers: { "Content-Type": "application/json", "If-Match": String(latest.revision), ...(this.storage.workspaceID?{"X-LifeBoard-Workspace":this.storage.workspaceID}:{}) },
           body: JSON.stringify(merged),
         });
-        if(saved.status===403){this.identityVerified=false;this.status="Workspace connection changed · reconnect";this.emit();return;}
-        if (saved.status === 409) continue;
-        if (!saved.ok) throw new Error("save");
-        const result = await saved.json();
         if (this.closed || epoch !== this.epoch) return;
+        if (saved.status === 403 || saved.status === 401) {
+          await this.lockConnection(saved.status === 403 ? "Workspace connection changed · reconnect" : "Connection expired · reconnect this device");
+          return;
+        }
+        if (saved.status === 409) continue;
+        if (saved.status === 400) {
+          if (this.mutationVersion !== localVersion) { this.pendingSync = true; return; }
+          this.rejectedFields = Array.isArray(result?.fields) ? result.fields.slice(0, 5).map(field => {
+            const match = /^\$\.tasks\[(\d+)\]/.exec(field?.path);
+            const task = match ? merged.tasks[Number(match[1])] : null;
+            return { ...field, taskID: task?.id, title: task?.title };
+          }) : [];
+          this.status = "Sync needs review · a change could not be uploaded";
+          this.emit();
+          return;
+        }
+        if (!saved.ok) throw new Error("save");
         if (this.mutationVersion === localVersion) this.data = merged;
         else {
           const rebased = mergeSnapshots(local, this.data, merged);
@@ -281,26 +391,21 @@ export class LifeBoardSync extends EventTarget {
           }
           this.data = rebased.data; this.pendingSync = true;
         }
-        this.base = structuredClone(merged);
-        this.revision = result.revision;
-        this.lastSyncedAt = new Date();
-        this.status = this.pendingSync ? "Changes waiting" : "Synced just now";
-        await this.persist();
+        await this.acknowledge(merged, result.revision, localVersion);
         return;
       }
-      this.status = "Changes waiting · retrying";
-      this.emit();
+      throw new Error("contention");
     } catch (error) {
-      if (error.message === "unauthorised") { this.status = "Connection expired · reconnect this device"; this.emit(); return; }
-      this.status = this.durable ? "Couldn't sync · saved on this device" : "Couldn't save · export pending work";
+      if (this.closed || epoch !== this.epoch || error.message === "unauthorised") return;
+      retryDelay = Math.min(30000, 1500 * 2 ** Math.min(this.retryFailures++, 5));
+      if (!this.conflicts.length) this.status = this.durable ? "Connection delayed · saved on this device" : "Couldn't save · export pending work";
       this.emit();
     } finally {
       this.busy = false;
-      if (this.pendingSync && !this.closed && epoch === this.epoch) {
-        this.pendingSync = false;
-        clearTimeout(this.timer);
-        this.timer = setTimeout(() => this.sync(), 0);
-      }
+      const pending = this.pendingSync;
+      this.pendingSync = false;
+      if (!this.closed && epoch === this.epoch && !this.connectionBlocked && !this.rejectedFields &&
+        !globalThis.document?.hidden && navigator.onLine && (pending || retryDelay != null)) this.scheduleSync(retryDelay ?? 0);
     }
   }
 }
@@ -312,6 +417,23 @@ export class DocumentStorage {
     try { this.workspaceID=localStorage.getItem("lifeboard.connected.workspace"); } catch {}
   }
   fallbackKey(workspaceID = this.workspaceID) { return workspaceID ? `lifeboard.mobile.state.v2:${workspaceID}` : "lifeboard.mobile.state.v2"; }
+  get blocked() {
+    try { return localStorage.getItem(`${this.fallbackKey()}:blocked`) === "1"; } catch { return false; }
+  }
+  markBlocked(blocked) {
+    if (!this.workspaceID) return;
+    try {
+      const key = `${this.fallbackKey()}:blocked`;
+      if (blocked) localStorage.setItem(key, "1");
+      else localStorage.removeItem(key);
+    } catch {}
+  }
+  pinWorkspace() {
+    try {
+      localStorage.setItem("lifeboard.connected.workspace", this.workspaceID);
+      localStorage.removeItem("lifeboard.capture.draft");
+    } catch {}
+  }
   async open() {
     if (!globalThis.indexedDB) return null;
     if (this.db) return this.db;

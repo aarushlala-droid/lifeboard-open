@@ -2,7 +2,19 @@
 
 The phone companion is an installable iOS web app (standalone PWA). It is built from iOS's own patterns so a native SwiftUI app can replace the view layer later without changing sync, storage or the server.
 
-## Design
+## Task Sphere preview
+
+Today opens on a date strip, a refractive task sphere and the selected task’s details. Drag to turn it and release to settle on a task. Markers, Previous and Next, and arrow keys also select tasks. The toolbar, tabs and other phone screens share one glass palette in light and dark mode.
+
+The phone uses the Mac’s planning vocabulary and data rules. A planned time and a deadline stay separate. The calendar follows the planner’s week-start setting. Task progress uses 5% steps and reaching 100% completes the task. Blue marks actions and selection on the phone, matching the role of the Mac’s system accent. Amber marks the current time and red marks overdue work.
+
+Use the scope picker in To Do to switch between dates and workload filters. Tap a row’s progress control to reveal its slider. In Calendar, Day items jumps to the date strip and any all-day, important-date or untimed entries from the timeline.
+
+Run `PORT=4186 node mobile/scripts/preview-server.mjs` from the repository root to open the preview at `http://127.0.0.1:4186`. The disposable server starts with a synthetic student week and keeps changes in memory.
+
+The phone opens its local copy for a previously paired workspace while it checks the session. Edits are saved to IndexedDB before upload. The status on Today opens Sync Centre for retries, conflicts and recovery.
+
+## LifeBoard 5.0 phone design
 
 - **iOS structure.** Large titles that hand over to an inline title in a translucent navigation bar; inset grouped lists; a floating glass tab bar (Today, To Do, Calendar, Browse) with Search as its own round button, as in iOS 26; sheets with a grabber, Cancel and the confirming action in the header, swipe-down, Escape and backdrop dismissal (guarded when the form has edits); 44pt targets throughout.
 - **Today is the hub.** Now/Next, then every open To Do: Overdue, Carry over, To do today (with a Reminders-style New To Do row), Anytime and Upcoming, then the day's schedule and upcoming important dates. Adding from Today plans the To Do for today, as on the Mac.

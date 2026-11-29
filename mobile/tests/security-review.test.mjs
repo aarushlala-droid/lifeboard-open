@@ -81,3 +81,83 @@ test('failed new workspace persistence leaves old identity intact and retry stay
     assert.equal((await sync.storage.load('owner')).data.tasks.length,1);
   }finally{clearTimeout(sync?.timer);restore();}
 });
+
+test('saved paired work opens during identity delay, with uploads held until verification', async () => {
+  const restore = environment(); let sync;
+  try {
+    await cachedOwner();
+    sync = new LifeBoardSync();
+    await sync.ready;
+    let checked, release;
+    const starting = new Promise(resolve => checked = resolve);
+    const identity = new Promise(resolve => release = resolve);
+    const paths = [];
+    const original = structuredClone(sync.data);
+    globalThis.fetch = async (url, options) => {
+      paths.push(url);
+      if (url === '/api/session') {
+        checked(); await identity;
+        return { ok: true, json: async () => ({ workspaceID: 'owner' }) };
+      }
+      assert.equal(options.headers['X-LifeBoard-Workspace'], 'owner');
+      if (options.method === 'PUT') {
+        assert.equal(JSON.parse(options.body).tasks[0].title, 'During connection delay');
+        return { ok: true, json: async () => ({ revision: 8 }) };
+      }
+      return { ok: true, json: async () => ({ data: original, revision: 7 }) };
+    };
+    const running = sync.sync();
+    await starting;
+    assert.equal(sync.identityVerified, false);
+    assert.equal(sync.canOpen, true);
+    sync.mutate(data => data.tasks[0].title = 'During connection delay');
+    await sync.persistence;
+    assert.equal((await sync.storage.load('owner')).data.tasks[0].title, 'During connection delay');
+    assert.deepEqual(paths, ['/api/session']);
+    release();
+    await running;
+    assert.equal(sync.revision, 8);
+    assert.equal(sync.hasLocalChanges, false);
+  } finally { clearTimeout(sync?.timer); restore(); }
+});
+
+test('confirmed expiry remains gated after reload and retains the recoverable workspace copy', async () => {
+  const restore = environment(); let sync;
+  try {
+    sync = await cachedOwner();
+    globalThis.fetch = async () => ({ ok: false, status: 401 });
+    await sync.sync();
+    assert.equal(sync.canOpen, false);
+    assert.throws(() => sync.mutate(() => {}), /Reconnect/);
+    const reopened = new LifeBoardSync();
+    await reopened.ready;
+    assert.equal(reopened.canOpen, false);
+    assert.equal(reopened.data.tasks[0].title, 'Private synthetic owner marker');
+    assert.equal((await reopened.storage.load('owner')).accessBlocked, true);
+  } finally { clearTimeout(sync?.timer); restore(); }
+});
+
+test('a rejected upload waits for correction and retains the durable edit', async () => {
+  const restore = environment(); let sync;
+  try {
+    sync = await cachedOwner();
+    const original = structuredClone(sync.data); let writes = 0;
+    globalThis.fetch = async (url, options) => {
+      if (url === '/api/session') return { ok: true, json: async () => ({ workspaceID: 'owner' }) };
+      if (options.method !== 'PUT') return { ok: true, json: async () => ({ data: original, revision: 7 }) };
+      if (++writes === 1) return { ok: false, status: 400, json: async () => ({ fields: [{ path: '$.tasks[0].topicID', message: 'Reference does not exist' }] }) };
+      return { ok: true, json: async () => ({ revision: 8 }) };
+    };
+    sync.mutate(data => data.tasks[0].title = 'Pending correction');
+    await sync.sync();
+    assert.equal(sync.rejectedFields[0].title, 'Pending correction');
+    assert.equal((await sync.storage.load('owner')).data.tasks[0].title, 'Pending correction');
+    await sync.sync();
+    assert.equal(writes, 1);
+    sync.mutate(data => data.tasks[0].title = 'Corrected');
+    await sync.sync();
+    assert.equal(writes, 2);
+    assert.equal(sync.rejectedFields, null);
+    assert.equal(sync.hasLocalChanges, false);
+  } finally { clearTimeout(sync?.timer); restore(); }
+});

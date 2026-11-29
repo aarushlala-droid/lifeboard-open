@@ -1,49 +1,51 @@
-/* LifeBoard design tokens. One source for the web companion; tokens.json mirrors
-   these values for the future native (SwiftUI) client, where each maps to a
-   system colour. The palette is iOS's own: grouped backgrounds, label colours,
-   one accent for actions and selection, orange for the present moment (now
-   line, Now/Next, Focus) and red for overdue and destructive. Every text
-   colour keeps 4.5:1 or better on the surfaces it sits on. */
+/* LifeBoard companion tokens. Silver and slate form the base, blue marks
+   actions and selection, amber marks time, and red marks overdue work. */
 :root {
   color-scheme: light dark;
 
   /* Colour: light appearance */
-  --lb-ink: #000000;            /* label */
-  --lb-ink-2: #66666A;          /* secondary label: 5.7:1 on surface, 5.1:1 on bg */
-  --lb-ink-3: #8A8A8E;          /* placeholders and disabled only */
-  --lb-bg: #F2F2F7;             /* grouped background */
-  --lb-surface: #FFFFFF;        /* grouped rows and cards */
-  --lb-surface-2: #E3E3E8;      /* segmented track, chips, secondary buttons */
-  --lb-fill: #EBEBF0;           /* value pills and buttons inside rows */
-  --lb-track: #DCDCE1;          /* slider and progress tracks */
-  --lb-sheet: #F2F2F7;          /* sheet background */
-  --lb-sheet-surface: #FFFFFF;  /* rows inside sheets */
-  --lb-separator: #C6C6C8;      /* hairlines between rows */
-  --lb-border: #8E8E93;         /* unchecked circles and field outlines: 3.3:1 */
-  --lb-accent: #0066DB;         /* actions, selection, your To Dos: 5.4:1 on surface */
+  --lb-ink: #191B21;
+  --lb-ink-2: #4D525E;
+  --lb-ink-3: #5D636E;
+  --lb-bg: #F6F6F5;
+  --lb-surface: #FBFBFA;
+  --lb-surface-2: #ECEDEE;
+  --lb-fill: #ECEDEE;
+  --lb-track: #777D86;
+  --lb-sheet: #F8F8F7;
+  --lb-sheet-surface: #EEEFF1;
+  --lb-separator: #D4D7DD;
+  --lb-border: #777D86;
+  --lb-accent: #294D86;
   --lb-on-accent: #FFFFFF;
-  --lb-accent-solid: #0066DB;   /* filled buttons and checks: white text 5.4:1 */
-  --lb-on-bright: #000000;      /* text on the bright green and orange Focus buttons */
-  --lb-accent-fill: #E3EEFC;    /* selected chips, To Do blocks */
-  --lb-signal: #D70015;         /* overdue and destructive: 5.4:1 on surface */
+  --lb-accent-solid: #294D86;
+  --lb-on-bright: #000000;
+  --lb-accent-fill: #E1E9F4;
+  --lb-signal: #A52F44;
   --lb-signal-fill: #FDE8EA;
   --lb-lamp: #B35300;           /* present moment, text: 5.1:1 on surface */
   --lb-lamp-glow: #FF9500;      /* present moment, lines, rings and dots */
   --lb-lamp-fill: #FFF3E3;
-  --lb-event: #AF52DE;          /* events made in LifeBoard (bars and fills) */
-  --lb-event-fill: #F5EAFB;
-  --lb-connected: #30B0C7;      /* connected calendars (bars and fills) */
-  --lb-connected-fill: #E4F5F8;
+  --lb-event: #745984;
+  --lb-event-fill: #E9E2EF;
+  --lb-connected: #506781;
+  --lb-connected-fill: #E1E8F0;
   --lb-marker: #FF2D55;         /* important dates and milestones (icons) */
-  --lb-done: #34C759;           /* completed counts and Focus start */
-  --lb-icon-gray: #8E8E93;      /* neutral icon tiles */
+  --lb-done: #658BC2;
   --lb-scrim: rgb(0 0 0 / 0.32);
-  --lb-bar: rgb(249 249 249 / 0.8);   /* translucent navigation and tab bars */
+  --lb-bar: rgb(252 252 251 / 0.83);
   --lb-bar-edge: rgb(0 0 0 / 0.12);
   --lb-shadow: rgb(0 0 0 / 0.12);
   --lb-toast: #2C2C2E;
   --lb-on-toast: #FFFFFF;
   --lb-toast-action: #6CB6FF;
+  --lb-sphere-orbit: rgb(60 96 146 / 0.36);
+  --lb-glass-highlight: rgb(255 255 255 / 0.9);
+  --lb-sphere-shadow: rgb(29 52 91 / 0.19);
+  --lb-glass-base: #B5C8E1;
+  --lb-glass-ink: #142747;
+  --lb-glass-light: #FFFFFF;
+  --lb-glass-tint: #729DE7;
 
   /* Type: the system face; the root follows iOS Dynamic Type through -apple-system-body. */
   --lb-font-text: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, "Segoe UI", Roboto, sans-serif;
@@ -58,13 +60,13 @@
   --lb-size-subhead: 0.875rem;      /* 15 */
   --lb-size-footnote: 0.8125rem;    /* 13 */
   --lb-size-caption: 0.75rem;       /* 12 */
-  --lb-size-tab: 10px;              /* tab labels stay fixed, like the system bar */
+  --lb-size-tab: 11px;
   --lb-weight-regular: 400;
   --lb-weight-medium: 500;
   --lb-weight-semibold: 600;
   --lb-weight-bold: 700;
 
-  /* Space: a 4pt grid; 16pt content margins on phones. */
+  /* Space: a 4pt grid with a shared content gutter. */
   --lb-space-1: 4px;
   --lb-space-2: 8px;
   --lb-space-3: 12px;
@@ -73,7 +75,7 @@
   --lb-space-6: 24px;
   --lb-space-8: 32px;
   --lb-space-10: 40px;
-  --lb-gutter: 16px;
+  --lb-gutter: 20px;
   --lb-target: 44px;               /* minimum touch target */
   --lb-hour: 60px;                 /* calendar: one minute per pixel */
 
@@ -97,37 +99,43 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --lb-ink: #FFFFFF;
-    --lb-ink-2: #98989F;
-    --lb-ink-3: #6E6E73;
-    --lb-bg: #000000;
-    --lb-surface: #1C1C1E;
-    --lb-surface-2: #2C2C2E;
-    --lb-fill: #3A3A3C;
-    --lb-track: #48484A;
-    --lb-sheet: #1C1C1E;
-    --lb-sheet-surface: #2C2C2E;
-    --lb-separator: #38383A;
-    --lb-border: #7C7C80;
-    --lb-accent: #0A84FF;
+    --lb-sphere-orbit: rgb(161 194 242 / 0.38);
+    --lb-glass-highlight: rgb(214 232 255 / 0.24);
+    --lb-sphere-shadow: rgb(4 9 20 / 0.66);
+    --lb-glass-base: #405A80;
+    --lb-glass-ink: #0B1529;
+    --lb-glass-light: #E7F1FF;
+    --lb-glass-tint: #82B1FF;
+    --lb-ink: #F2F3F5;
+    --lb-ink-2: #BBC0CA;
+    --lb-ink-3: #A5ABB8;
+    --lb-bg: #15171C;
+    --lb-surface: #20232A;
+    --lb-surface-2: #282C35;
+    --lb-fill: #282C35;
+    --lb-track: #878E9D;
+    --lb-sheet: #1A1D24;
+    --lb-sheet-surface: #242831;
+    --lb-separator: #363A45;
+    --lb-border: #878E9D;
+    --lb-accent: #B7D0F5;
     --lb-on-accent: #FFFFFF;
-    --lb-accent-solid: #0062D6;
+    --lb-accent-solid: #275FA7;
     --lb-on-bright: #000000;
-    --lb-accent-fill: #0B2A4D;
-    --lb-signal: #FF6961;
+    --lb-accent-fill: #26354A;
+    --lb-signal: #FF8F9E;
     --lb-signal-fill: #3B1517;
     --lb-lamp: #FFB340;
     --lb-lamp-glow: #FF9F0A;
     --lb-lamp-fill: #33230A;
-    --lb-event: #BF5AF2;
-    --lb-event-fill: #2E1A3A;
-    --lb-connected: #40CBE0;
-    --lb-connected-fill: #10303A;
+    --lb-event: #B39BC9;
+    --lb-event-fill: #322941;
+    --lb-connected: #A7BAD2;
+    --lb-connected-fill: #223145;
     --lb-marker: #FF375F;
-    --lb-done: #30D158;
-    --lb-icon-gray: #636366;
+    --lb-done: #9EBDE8;
     --lb-scrim: rgb(0 0 0 / 0.56);
-    --lb-bar: rgb(22 22 24 / 0.78);
+    --lb-bar: rgb(31 34 42 / 0.87);
     --lb-bar-edge: rgb(255 255 255 / 0.1);
     --lb-shadow: rgb(0 0 0 / 0.5);
     --lb-toast: #E5E5EA;
@@ -138,27 +146,27 @@
 
 @media (prefers-contrast: more) {
   :root {
-    --lb-ink-2: #48484A;
-    --lb-ink-3: #6C6C70;
-    --lb-separator: #8E8E93;
-    --lb-border: #6C6C70;
-    --lb-accent: #0040DD;
-    --lb-accent-solid: #0040DD;
+    --lb-ink-2: #293C54;
+    --lb-ink-3: #465870;
+    --lb-separator: #8190A3;
+    --lb-border: #52627A;
+    --lb-accent: #144483;
+    --lb-accent-solid: #144483;
     --lb-signal: #A5000F;
     --lb-lamp: #8A3F00;
-    --lb-bar: #F9F9F9;
+    --lb-bar: #F8FAFD;
   }
 }
 @media (prefers-contrast: more) and (prefers-color-scheme: dark) {
   :root {
-    --lb-ink-2: #D1D1D6;
-    --lb-ink-3: #AEAEB2;
-    --lb-separator: #636366;
-    --lb-border: #AEAEB2;
-    --lb-accent: #409CFF;
-    --lb-accent-solid: #0050C0;
+    --lb-ink-2: #D7E1F0;
+    --lb-ink-3: #B0BED1;
+    --lb-separator: #77869C;
+    --lb-border: #B0BED1;
+    --lb-accent: #D4E5FF;
+    --lb-accent-solid: #275FA7;
     --lb-signal: #FF8E87;
     --lb-lamp: #FFC870;
-    --lb-bar: #161618;
+    --lb-bar: #192536;
   }
 }
