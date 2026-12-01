@@ -1,6 +1,5 @@
 import { dayString } from "./capture.js";
 import { sameID } from "./sync.js";
-import { groupTasks } from "./task-groups.js";
 
 const priority = { high: 3, medium: 2, low: 1 };
 
@@ -16,17 +15,19 @@ export function sphereWeek(day, mondayFirst) {
   return Array.from({ length: 7 }, (_, index) => shiftPlannerDay(day, index - offset));
 }
 
-export function sphereTasks(tasks, day, current) {
-  const key = dayString(day);
-  const isToday = key === dayString(current);
-  const active = isToday
-    ? groupTasks(tasks, key, dayString(shiftPlannerDay(day, 1))).todayWorkload
-    : tasks.filter(task => !task.isCompleted && !task.isArchived && [task.scheduledDay, task.dueDay].some(date => dayString(date) === key));
-  const start = task => dayString(task.scheduledDay) === key ? (task.scheduledStartMinutes ?? 1440) : 1440;
-  const urgency = task => dayString(task.dueDay) && dayString(task.dueDay) <= key ? 0 : dayString(task.scheduledDay) === key ? 1 : 2;
-  return active.sort((a, b) => (start(a) - start(b)) || urgency(a) - urgency(b) ||
-    (priority[b.priority] || 0) - (priority[a.priority] || 0) ||
-    (a.sortOrder || 0) - (b.sortOrder || 0) || a.id.localeCompare(b.id));
+export function sphereTasks(tasks) {
+  const dateOrder = (a, b) => Number(!a) - Number(!b) || a.localeCompare(b);
+  const active = tasks.filter(task => !task.isCompleted && !task.isArchived).map(task => ({
+    task,
+    due: dayString(task.dueDay),
+    planned: dayString(task.scheduledDay),
+  }));
+  return active.sort((a, b) => dateOrder(a.due, b.due) ||
+    (priority[b.task.priority] || 0) - (priority[a.task.priority] || 0) ||
+    dateOrder(a.planned, b.planned) ||
+    (a.task.scheduledStartMinutes ?? 1440) - (b.task.scheduledStartMinutes ?? 1440) ||
+    (a.task.sortOrder || 0) - (b.task.sortOrder || 0) || a.task.id.localeCompare(b.task.id))
+    .map(row => row.task);
 }
 
 export function sphereIndex(tasks, selectedID, previousIndex) {

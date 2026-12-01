@@ -7,21 +7,24 @@ const current = fromDayString("2026-11-29");
 const previous = fromDayString("2026-11-28");
 const next = fromDayString("2026-11-30");
 
-test("the sphere shows each open task for the day and keeps times relative to that day", () => {
+test("the sphere orders all open tasks by deadline and then priority", () => {
   const tasks = [
     { id: "Carry over", scheduledDay: previous, scheduledStartMinutes: 60 },
     { id: "Late block", scheduledDay: current, scheduledStartMinutes: 990 },
-    { id: "Due twice", scheduledDay: current, dueDay: current },
+    { id: "Due twice", scheduledDay: current, dueDay: current, priority: "high" },
     { id: "Early block", scheduledDay: current, scheduledStartMinutes: 540 },
     { id: "Due today, planned tomorrow", scheduledDay: next, scheduledStartMinutes: 480, dueDay: current },
+    { id: "Due tomorrow", dueDay: next, priority: "high" },
+    { id: "Planned later", scheduledDay: fromDayString("2026-12-02") },
     { id: "Anytime" },
+    { id: "High priority anytime", priority: "high" },
     { id: "Completed", scheduledDay: current, isCompleted: true },
     { id: "Archived", scheduledDay: current, isArchived: true },
   ];
-  assert.deepEqual(sphereTasks(tasks, current, current).map(task => task.id),
-    ["Early block", "Late block", "Due today, planned tomorrow", "Due twice", "Carry over"]);
-  assert.deepEqual(sphereTasks(tasks, next, current).map(task => task.id), ["Due today, planned tomorrow"]);
-  assert.deepEqual(sphereTasks(tasks, previous, current).map(task => task.id), ["Carry over"]);
+  assert.deepEqual(sphereTasks(tasks).map(task => task.id), [
+    "Due twice", "Due today, planned tomorrow", "Due tomorrow", "High priority anytime",
+    "Carry over", "Early block", "Late block", "Planned later", "Anytime",
+  ]);
 });
 
 test("weekday headings respect the planner setting across months and daylight saving", () => {

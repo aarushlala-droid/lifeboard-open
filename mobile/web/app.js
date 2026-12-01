@@ -191,7 +191,7 @@ function todayView() {
     return `<button type="button" class="sphere-date" data-action="sphere-day" data-value="${key}" aria-pressed="${key === date}" aria-label="${esc(longDate(item))}${key === todayKey() ? ", today" : ""}">
       <span>${esc(asDate(item).toLocaleDateString("en-GB", { weekday: "short" }))}</span><strong>${item.day}</strong></button>`;
   }).join("");
-  visibleSphereTasks = sphereTasks(sync.data.tasks, day, today());
+  visibleSphereTasks = sphereTasks(sync.data.tasks);
   sphereSelection = sphereIndex(visibleSphereTasks, sphereTaskID, sphereSelection);
   sphereTaskID = visibleSphereTasks[sphereSelection]?.id ?? null;
   return `<div class="sphere-home">
@@ -227,7 +227,7 @@ function todayView() {
 }
 
 function sphereCard(task) {
-  if (!task) return `<div class="sphere-empty"><h2>No open To Dos</h2><p>This day is clear.</p><button type="button" data-action="manual-add">${icon("plus")} Add a To Do</button></div>`;
+  if (!task) return `<div class="sphere-empty"><h2>No open To Dos</h2><p>You’re all caught up.</p><button type="button" data-action="manual-add">${icon("plus")} Add a To Do</button></div>`;
   const context = subjectName(task.subjectID) || projectName(task.projectID);
   const id = esc(task.id);
   return `<div class="sphere-card-content">
@@ -284,7 +284,7 @@ function updateSphereSelection(stage, animated = false) {
   const counter = stage.querySelector("[data-sphere-counter]");
   counter.innerHTML = task
     ? `<strong>${sphereSelection + 1} <span>of</span> ${count}</strong><small>${count > 1 ? '<span class="sphere-drag-hint">Drag to browse</span><span class="sphere-swipe-hint">Swipe for tasks</span>' : "To Do"}</small><span class="visually-hidden">${esc(task.title)}</span>`
-    : '<small>No tasks for this day</small>';
+    : '<small>No open tasks</small>';
   const [previous, next] = stage.querySelectorAll("[data-action='sphere-step']");
   previous.setAttribute("aria-disabled", String(sphereSelection === 0));
   next.setAttribute("aria-disabled", String(sphereSelection >= count - 1));
@@ -314,8 +314,6 @@ function selectSphereDay(day, push = true) {
   const selected = dayString(day);
   if (selected === dayString(sphereDay || today())) return;
   sphereDay = selected === todayKey() ? null : day;
-  sphereTaskID = null;
-  sphereSelection = 0;
   const hash = routeHash({ view: "today", day: dateParts(sphereDay) });
   if (push && location.hash !== hash) history.pushState(null, "", hash);
   render();

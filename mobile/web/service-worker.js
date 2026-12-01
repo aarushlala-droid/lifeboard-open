@@ -1,4 +1,4 @@
-const CACHE = "lifeboard-shell-v21";
+const CACHE = "lifeboard-shell-v22";
 const SHELL = ["/", "/tokens.css", "/app.css", "/companion.css", "/task-sphere.css", "/app.js", "/task-sphere.js", "/sphere-glass.js", "/icons.js", "/sync.js", "/capture.js", "/task-groups.js", "/navigation.js", "/task-features.js", "/scheduling.js", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png"];
 self.addEventListener("install", event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(SHELL)).then(() => self.skipWaiting()));

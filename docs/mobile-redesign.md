@@ -4,7 +4,7 @@ The phone companion is an installable iOS web app (standalone PWA). It is built 
 
 ## Task Sphere preview
 
-Today opens on a date strip, a refractive task sphere and the selected task’s details. Drag to turn it and release to settle on a task. Markers, Previous and Next, and arrow keys also select tasks. The toolbar, tabs and other phone screens share one glass palette in light and dark mode.
+Today opens on a date strip, a refractive task sphere and the selected task’s details. The sphere includes every open To Do, ordered by deadline and then priority. Changing the selected date keeps the same order and selected task. Drag to turn it and release to settle on a task. Markers, Previous and Next, and arrow keys also select tasks. The toolbar, tabs and other phone screens share one glass palette in light and dark mode.
 
 The phone uses the Mac’s planning vocabulary and data rules. A planned time and a deadline stay separate. The calendar follows the planner’s week-start setting. Task progress uses 5% steps and reaching 100% completes the task. Blue marks actions and selection on the phone, matching the role of the Mac’s system accent. Amber marks the current time and red marks overdue work.
 
